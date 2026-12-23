@@ -1,86 +1,54 @@
-import java.io.ByteArrayOutputStream
-
 plugins {
     `java-library`
     `maven-publish`
 }
 
-val versionObj = Version("0", "8", "1", false)
-
-
-group = "com.dfsek"
-version = versionObj
+group = "io.github.vernearth"
+version = "1.2.0"
 
 repositories {
     mavenCentral()
-    maven { url = uri("https://repo.codemc.org/repository/maven-public") }
+    maven("https://repo.codemc.io/repository/maven-public/")
 }
+
+/** Paralithic as it was published: the tests compare this fork with it. */
+val legacy: Configuration by configurations.creating
 
 dependencies {
-    implementation("org.jetbrains:annotations:24.0.1")
-
-    api("org.ow2.asm:asm:9.5")
-
-    testImplementation("com.scireum:parsii:4.0")
-    testImplementation("net.objecthunter:exp4j:0.4.8")
-    testImplementation("junit:junit:4.13.2")
+    compileOnlyApi("org.jetbrains:annotations:24.0.1")
+    api("org.ow2.asm:asm:9.7")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.11.3")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    legacy("com.dfsek:paralithic:0.8.1")
 }
 
-val sourcesJar by tasks.registering(Jar::class) {
-    archiveClassifier.set("sources")
-    from(sourceSets.main.get().allSource)
+java {
+    withSourcesJar()
 }
 
-// Turn off javadoc linting temporarily to get 0.8.0 CI to build
-tasks {
-    javadoc {
-        options {
-            (this as CoreJavadocOptions).addBooleanOption("Xdoclint:none", true)
-        }
-    }
+tasks.withType<JavaCompile>().configureEach {
+    options.release = 21 // the common modules of Terra are for 21
+    options.encoding = "UTF-8"
+}
+
+tasks.test {
+    useJUnitPlatform()
+    systemProperty("junit.jupiter.execution.parallel.enabled", true)
+    systemProperty("junit.jupiter.execution.parallel.mode.default", "concurrent")
+    val jars: FileCollection = legacy
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dlegacy=" + jars.files.joinToString(File.pathSeparator)) })
+}
+
+/** ./gradlew bench benchLegacy: how long terrains take, here and in the original. */
+tasks.register<JavaExec>("bench") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.dfsek.paralithic.Bench"
+}
+tasks.register<JavaExec>("benchLegacy") {
+    classpath = sourceSets.test.get().output + legacy
+    mainClass = "com.dfsek.paralithic.Bench"
 }
 
 publishing {
-    publications {
-        create<MavenPublication>("mavenJava") {
-            from(components["java"])
-        }
-    }
-
-    repositories {
-        val mavenUrl = "https://repo.codemc.io/repository/maven-releases/"
-
-        maven(mavenUrl) {
-            val mavenUsername: String? by project
-            val mavenPassword: String? by project
-            if (mavenUsername != null && mavenPassword != null) {
-                credentials {
-                    username = mavenUsername
-                    password = mavenPassword
-                }
-            }
-        }
-    }
-}
-
-/**
- * Version class that does version stuff.
- */
-@Suppress("MemberVisibilityCanBePrivate")
-class Version(val major: String, val minor: String, val revision: String, val preRelease: Boolean = false) {
-
-    override fun toString(): String {
-        return if (!preRelease)
-            "$major.$minor.$revision"
-        else //Only use git hash if it's a prerelease.
-            "$major.$minor.$revision+${getGitHash()}"
-    }
-}
-fun getGitHash(): String {
-    val stdout = ByteArrayOutputStream()
-    exec {
-        commandLine = mutableListOf("git", "rev-parse", "--short", "HEAD")
-        standardOutput = stdout
-    }
-    return stdout.toString().trim()
+    publications.create<MavenPublication>("maven") { from(components["java"]) }
 }

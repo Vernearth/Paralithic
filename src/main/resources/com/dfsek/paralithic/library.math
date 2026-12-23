@@ -1,0 +1,141 @@
+// The library of every expression, written in the language. Only what is used is compiled.
+// Numbers and vectors both work where it makes sense: clamp(vec3, 0, 1) does each part.
+
+// ---- numbers
+
+fn clamp(v, low, high) = min(max(v, low), high)
+fn saturate(v) = min(max(v, 0), 1)
+fn lerp(a, b, t) = a + (b - a) * t
+fn mix(a, b, t) = a + (b - a) * t
+// Where v is between a and b: 0 at a, 1 at b.
+fn unlerp(a, b, v) = (v - a) / (b - a)
+fn remap(v, a, b, c, d) = c + (d - c) * ((v - a) / (b - a))
+// The same without leaving c..d.
+fn remapc(v, a, b, c, d) = c + (d - c) * saturate((v - a) / (b - a))
+fn smoothstep(a, b, v) { let t = saturate((v - a) / (b - a)); t * t * (3 - 2 * t) }
+fn smootherstep(a, b, v) { let t = saturate((v - a) / (b - a)); t * t * t * (t * (t * 6 - 15) + 10) }
+fn step(edge, v) = v >= edge
+fn fract(v) = v - floor(v)
+// As %, but never below 0.
+fn mod(a, b) { let r = a % b; r * b < 0 ? r + b : r }
+fn sq(v) = v * v
+fn cube(v) = v * v * v
+fn hypot(a, b) = hypot2(a, b)
+// A bell: 1 at 0, almost 0 from two widths on.
+fn gauss(v, width) = exp(-(v * v) / (2 * width * width))
+// The usual S, from 0 to 1.
+fn logistic(v) = 1 / (1 + exp(-v))
+// 0 at 0 and 1 at 1, slow at first, slow at the end, or both.
+fn easeIn(t, power) = pow(saturate(t), power)
+fn easeOut(t, power) = 1 - pow(1 - saturate(t), power)
+fn easeInOut(t, power) {
+    let s = saturate(t);
+    s < 0.5 ? pow(2 * s, power) / 2 : 1 - pow(2 - 2 * s, power) / 2
+}
+fn bias(t, b) = t / ((1 / b - 2) * (1 - t) + 1)
+fn gain(t, g) = t < 0.5 ? bias(t * 2, g) / 2 : bias(t * 2 - 1, 1 - g) / 2 + 0.5
+// 1 at center, 0 from width on.
+fn pulse(v, center, width) = 1 - smoothstep(0, width, abs(v - center))
+// Up and down between 0 and 1, with corners.
+fn triangle(v) = abs(fract(v / 2) * 2 - 1)
+fn snap(v, size) = round(v / size) * size
+
+// ---- joining
+
+// min and max with the corner rounded over k.
+fn smin(a, b, k) { let h = max(k - abs(a - b), 0) / k; min(a, b) - h * h * k / 4 }
+fn smax(a, b, k) { let h = max(k - abs(a - b), 0) / k; max(a, b) + h * h * k / 4 }
+
+// ---- vectors. A vec2 is x and z, the ground.
+
+fn dot(a, b) = sum(a * b)
+fn length(v) = sqrt(sum(v * v))
+fn distance(a, b) = length(a - b)
+fn normalize(v) { let l = length(v); v / (l = 0 ? 1 : l) }
+fn cross(a, b) = vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+fn angle(v) = atan2(v.z, v.x)
+// Angles in degrees.
+fn rotate(v, degrees) { let a = rad(degrees); vec2(v.x * cos(a) - v.z * sin(a), v.x * sin(a) + v.z * cos(a)) }
+fn rotateX(p, degrees) { let a = rad(degrees); vec3(p.x, p.y * cos(a) - p.z * sin(a), p.y * sin(a) + p.z * cos(a)) }
+fn rotateY(p, degrees) { let a = rad(degrees); vec3(p.x * cos(a) - p.z * sin(a), p.y, p.x * sin(a) + p.z * cos(a)) }
+fn rotateZ(p, degrees) { let a = rad(degrees); vec3(p.x * cos(a) - p.y * sin(a), p.x * sin(a) + p.y * cos(a), p.z) }
+
+// ---- shapes. Each gives the distance to its surface, in blocks: below 0 inside, above 0 outside. A terrain is solid
+// ---- above 0, so use solid(distance), or -distance.
+
+fn sphere(p, radius) = length(p) - radius
+fn ellipsoid(p, radii) { let k0 = length(p / radii); let k1 = length(p / (radii * radii)); k0 * (k0 - 1) / (k1 = 0 ? 1 : k1) }
+// sizes: half of each side.
+fn box(p, sizes) { let q = abs(p) - sizes; length(max(q, 0)) + min(max(q.x, max(q.y, q.z)), 0) }
+fn roundBox(p, sizes, radius) = box(p, sizes - radius) - radius
+// Around the y axis, lying down: radius of the ring and of the tube.
+fn torus(p, ring, tube) = hypot2(length(p.xz) - ring, p.y) - tube
+// Standing in the plane of x and y, as an arch.
+fn arch(p, ring, tube) = hypot2(length(p.xy) - ring, p.z) - tube
+fn cylinder(p, radius, halfHeight) {
+    let a = length(p.xz) - radius;
+    let b = abs(p.y) - halfHeight;
+    min(max(a, b), 0) + hypot2(max(a, 0), max(b, 0))
+}
+// From a to b, round at the ends.
+fn capsule(p, a, b, radius) {
+    let pa = p - a;
+    let ba = b - a;
+    length(pa - ba * saturate(dot(pa, ba) / dot(ba, ba))) - radius
+}
+// Its point at p, opening downwards to radius at height below it.
+fn cone(p, radius, height) {
+    let q = length(p.xz);
+    let l = hypot2(radius, height);
+    max((q * height + p.y * radius) / l, -p.y - height)
+}
+// Solid below y = 0.
+fn plane(p) = p.y
+
+fn union(a, b) = min(a, b)
+fn subtract(a, b) = max(a, -b)
+fn intersect(a, b) = max(a, b)
+fn sunion(a, b, k) = smin(a, b, k)
+fn ssubtract(a, b, k) = smax(a, -b, k)
+fn sintersect(a, b, k) = smax(a, b, k)
+// Hollow, with walls of this thickness.
+fn shell(d, thickness) = abs(d) - thickness / 2
+// From a distance to a density: 1 deep inside, -1 far outside, changing over the last blocks.
+fn solid(d, blocks) = clamp(-d / blocks, -1, 1)
+
+// ---- moving the space. Give the result to a shape.
+
+// Turns with the height: degrees for each block.
+fn twist(p, degrees) { let r = rotate(p.xz, p.y * degrees); vec3(r.x, p.y, r.z) }
+// Bends along x: degrees for each block.
+fn bend(p, degrees) {
+    let a = rad(p.x * degrees);
+    vec3(cos(a) * p.x - sin(a) * p.y, sin(a) * p.x + cos(a) * p.y, p.z)
+}
+// The same again every size blocks; p is then from the center of each.
+fn repeat(p, size) = p - size * round(p / size)
+fn mirrorX(p) = vec3(abs(p.x), p.y, p.z)
+fn mirrorZ(p) = vec3(p.x, p.y, abs(p.z))
+// The same n times around the y axis.
+fn around(p, n) {
+    let part = 360 / n;
+    let a = deg(atan2(p.z, p.x));
+    let r = rotate(p.xz, -part * round(a / part));
+    vec3(r.x, p.y, r.z)
+}
+
+// ---- terrain
+
+// Steps of a height, flat on top: sharpness 0 leaves it as it is, 1 makes walls.
+fn terrace(h, size, sharpness) {
+    let s = h / size;
+    let f = fract(s);
+    let edge = saturate(sharpness) * 0.5;
+    (floor(s) + (edge >= 0.5 ? (f >= 0.5) : saturate((f - edge) / (1 - 2 * edge)))) * size
+}
+// A noise from -1 to 1 as a crest: 1 where it was 0.
+fn ridge(n) = 1 - abs(n)
+// 1 between low and high, 0 outside, over soft blocks.
+fn band(v, low, high, soft) = smoothstep(low - soft, low, v) * (1 - smoothstep(high, high + soft, v))
+// Distance to a wall that winds through the noise n, as a tunnel or a river: thinner is a smaller width.
+fn vein(n, width) = 1 - saturate(abs(n) / width)

@@ -1,78 +1,78 @@
-# Paralithic
-Super fast expression evaluator/parser written in Java
+# Paralithic, Vernearth fork
 
-Paralithic is a library for parsing and evaluating mathematical expressions. It uses ASM to dynamically
-generate implementations of the `Expression` interface representing the expression, with expressions converted directly
-into Java bytecode for maximum performance, and maximum room for JIT optimization. Paralithic also uses several AOT
-optimization techniques, such as:
-* Evaluating stateless functions with constant arguments at parse time, replacing them with constants.
-* Evaluating binary operations with constant operands at parse time, replacing them with constants.
-* Combining constants in nested commutative binary operations.
+A fork of [Paralithic](https://github.com/PolyhedralDev/Paralithic) 0.8.1 by Polyhedral Development, the library that turns math expressions into Java bytecode.
 
-By directly generating bytecode to be executed by the JVM, and with the above optimizations, Paralithic expressions are
-able to achieve about the same speed as hard-coded ones.
+The original evaluates one formula. This fork has a new compiler, with a whole language for terrain, and it is faster on the expressions you already have. It is not made or supported by Polyhedral Development.
 
-## Usage
-```java
-Parser parser = new Parser(); // Create parser instance.
-Scope scope = new Scope(); // Create variable scope. This scope can hold both constants and invocation variables.
-scope.addInvocationVariable("x"); // Register variable to be used in calls to #evaluate. Values are passed in the order they are registered.
-scope.create("y", 3); // Create named constant y with value 3
-Expression expression = parser.parse("x * 4 + pow(2, y)", scope);
-expression.evaluate(3); // 20 (3*4 + 2^3 = 20)
+```math
+let p = repeat(xyz - vec3(0, 90, 0), 160);
+let ring = arch(rotateY(p, 40), 30, 6 + noise(x / 9, y / 9, z / 9) * 2);
+let ball = sphere(p - vec3(0, 34, 0), 11);
+max(-sunion(ring, ball, 8), 64 - y)
 ```
 
+This makes a stone arch with a ball melted into it, every 160 blocks, over flat ground.
+
+## What is new
+
+- **A real language:** variables, blocks, `if`, loops, your own functions and files to include.
+- **Vectors and curves:** `vec3`, `repeat`, `twist`, `bend`, and heights that follow the points you write.
+- **3D shapes** that join and melt together: spheres, boxes, rings, arches, cones and more.
+- **Noise built in:** `noise`, `fbm`, `ridged`, `billow`, `erosion` and cells, different in every world.
+- **Ready landscapes** with `include "recipes"`: hills, mesa, canyon, fjord, karst, archipelago, volcano, floating islands, overhanging cliff and natural arch.
+- **Several results from one text** with `out`, so terrain and caves can share the same calculation.
+- **World files:** maps, regions, rivers, and rules that choose biomes, ground and plants. [Our fork of Terra](https://github.com/Vernearth/Terra) uses them.
+- **Clear errors:** the line, an arrow, and the name you probably meant.
+- **A look inside:** the value of every variable, and what each one costs.
+
+The whole language, with examples that the tests run, is in [docs/language.md](docs/language.md).
 
 ## Performance
-The expression `"(2 + ((7-5) * (3.14159 * pow(x, (12-10))) + sin(-3.141)))"` was evaluated
-with x ranging from 0 to 1,000,000 in 3 different expression libraries.
 
-The test was run 20 times to allow the JIT to warmup and optimize as much as possible,
-then 20 more iterations were timed and averaged.
-The "Aggregate" values are the summed values of all iterations in the test. The aggregate is mainly
-to prevent HotSpot JIT from optimizing out calls to evaluation altogether.
+Nanoseconds for each block of a chunk, with `./gradlew bench benchLegacy`. A noise here is two sines.
 
-The `native` and `native (simplified)` tests each tested a hard-coded method containing the expanded
-and simplified expression, respectively.
+| Terrain | 0.8.1 | This fork | |
+|---|---|---|---|
+| Flat | 3.0 | 1.1 | 2.7x |
+| Hills: 1 noise | 52.6 | 13.3 | 4.0x |
+| Mountains: 4 noises | 148.5 | 20.9 | 7.1x |
+| Overhangs: 1 noise of x and z, 2 with y | 161.6 | 122.6 | 1.3x |
 
-```
-Testing native (simplified)...
-Avg for 20 iterations of 1000000 evaluations: 3.754001105263158ms
-Aggregate: 8.377560766985067E19
+In Terra, on our own packs, calculating the noise of a chunk became 1.2x to 8x faster. The largest pack went from 16.3 ms to 2.0 ms.
 
-Testing Paralithic...
-Avg for 20 iterations of 1000000 evaluations: 4.712781315789473ms
-Aggregate: 8.377560766985067E19
+Where it comes from:
 
-Testing native...
-Avg for 20 iterations of 1000000 evaluations: 9.540265526315789ms
-Aggregate: 8.377560766985067E19
+- **What does not change with height is kept for the whole column**, instead of being calculated for each block.
+- **What is written twice is calculated once.**
+- **A noise that would be multiplied by zero is skipped.**
 
-Testing parsii...
-Avg for 20 iterations of 1000000 evaluations: 38.82801278947368ms
-Aggregate: 8.377560766985075E19
+The gain depends on the expression: the more of it that changes with `y`, the smaller it is. Only the original 0.8.1 was compared, not Paralithic 2.
 
-Testing exp4j...
-Avg for 20 iterations of 1000000 evaluations: 207.5611217368421ms
-Aggregate: 8.377560766985067E19
-```
-Results are from test run on an AMD Ryzen 9 3900X.
+## Old expressions
 
-Paralithic generated the following class from the input function (decompiled with FernFlower):
+They still work. The tests compare thousands of random expressions with the published 0.8.1, and results only differ by rounding.
+
+## Usage
+
 ```java
-public class ExpressionIMPL_0 implements Expression {
-    public ExpressionIMPL_0() {
-    }
-
-    public double evaluate(double[] var1) {
-        return 1.9994073464449005D + 6.28318D * NativeMath.pow2(var1[0]);
-    }
-}
+Parser parser = new Parser();
+Scope scope = new Scope();
+scope.addInvocationVariable("x"); // values are passed in the order they are added
+scope.create("y", 3);             // a constant
+Expression expression = parser.parse("x * 4 + pow(2, y)", scope);
+expression.evaluate(3); // 20
 ```
+
+For a terrain, `parser.inner("y")` says what changes fastest, and with a `KeyedContext` everything else is kept for the column. `parser.compile` gives the outputs, the variables, their values and what each costs.
+
+## Building
+
+```sh
+./gradlew test publishToMavenLocal
+```
+
+Then use `io.github.vernearth:paralithic:1.2.0` from `mavenLocal()`. It runs on Java 21 or newer.
 
 ## License
-Paralithic is licensed under the 
-[GNU General Public License version 3.0](https://github.com/PolyhedralDev/Paralithic/blob/master/LICENSE) (GPLv3).
 
-Paralithic is a "fork" of a [modified version](https://github.com/PolyhedralDev/parsii) of
-[Parsii](https://github.com/scireum/parsii), licensed under the [MIT license](https://github.com/scireum/parsii/blob/develop/LICENSE).
+[MIT](LICENSE), like the original. Copyright dfsek; changes in this fork are by Vernearth.

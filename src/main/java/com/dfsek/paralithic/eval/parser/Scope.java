@@ -176,6 +176,17 @@ public class Scope {
      *
      * @param name Identifier of the invoation variable.
      */
+    /** Every one that can be seen from here, in the order of the arguments. */
+    public List<String> invocationVariables() {
+        // An index is looked for here first and then in the parent, so with names in both they share the first places.
+        List<String> all = parent == null ? new ArrayList<>() : new ArrayList<>(parent.invocationVariables());
+        for(int i = 0; i < invocationVars.size(); i++) {
+            if(i < all.size()) all.set(i, invocationVars.get(i));
+            else all.add(invocationVars.get(i));
+        }
+        return all;
+    }
+
     public void removeInvocationVariable(String name) {
         invocationVars.remove(name);
     }

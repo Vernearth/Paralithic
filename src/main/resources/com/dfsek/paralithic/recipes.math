@@ -1,0 +1,115 @@
+// Whole landscapes, for  include "recipes"  in an expression. Each gives a density in blocks: above 0 is ground.
+// p is the place (xyz), ground or sea a height, and the other sizes are blocks too. Use one as it is, or start from it:
+//   include "recipes"
+//   mesa(xyz, 70, 60, 220)
+// They can be mixed: max(a, b) is both, lerp(a, b, t) goes from one to the other.
+
+// Hills to stand on: gentle ground with this much height.
+fn hills(p, ground, height, size) = ground + fbm(p.x / size, p.z / size, 4) * height - p.y
+
+// Flat-topped tables with stepped walls over a plain.
+fn mesa(p, ground, height, size) {
+    let wx = p.x + fbm(p.x / 45, p.z / 45, 3) * size * 0.1;
+    let wz = p.z + fbm(p.z / 45 + 91, p.x / 45, 3) * size * 0.1;
+    let n = noise(wx / size, wz / size) + noise(wx / size * 2.7 + 13, wz / size * 2.7) * 0.25;
+    let table = smoothstep(0.02, 0.2, n);
+    let walls = terrace(table * height, height / 4, 0.7);
+    let rubble = fbm(p.x / 24, p.z / 24, 3) * (2 + 3 * table * (1 - table) * 4);
+    ground + walls + rubble - p.y
+}
+
+// A deep winding gorge with ledges, in a high plain.
+fn canyon(p, ground, depth, width) {
+    let size = width * 7;
+    let wx = p.x + fbm(p.x / 60, p.z / 60, 3) * width * 0.5;
+    let middle = abs(noise(wx / size, p.z / size)) * size * 0.6;
+    let open = 1 - smoothstep(width * 0.25, width, middle + fbm(p.x / 18, p.z / 18, 2) * width * 0.12);
+    let ledges = terrace(open * depth, depth / 5, 0.65);
+    let plain = fbm(p.x / 130, p.z / 130, 4) * 9;
+    ground + plain * (1 - open) - ledges - p.y
+}
+
+// Steep mountains cut by long arms of the sea.
+fn fjord(p, sea, height, width) {
+    let size = width * 6;
+    let wz = p.z + noise(p.x / 170, p.z / 170) * width;
+    let middle = abs(noise(p.x / size, wz / size / 2.2)) * size * 0.8;
+    let land = smoothstep(width * 0.35, width * 1.5, middle);
+    let peaks = pow(ridged(p.x / 210, p.z / 210, 5), 1.4) * height;
+    let floor2 = sea - 34 + fbm(p.x / 40, p.z / 40, 3) * 5;
+    lerp(floor2, sea + 14 + peaks, land) - p.y
+}
+
+// Round-topped towers of rock standing in a plain, thinner at the foot.
+fn karst(p, ground, height, size) {
+    let wx = p.x + fbm(p.x / 30, p.z / 30, 2) * size * 0.12;
+    let wz = p.z + fbm(p.z / 30 + 57, p.x / 30, 2) * size * 0.12;
+    let far = cellDistance(wx / size, wz / size, 0.8) * size;
+    let own = cellValue(wx / size, wz / size, 0.8);
+    let up = p.y - ground;
+    let top = height * (0.45 + 0.55 * own);
+    let radius = size * (0.2 + 0.14 * own);
+    // Wide in the middle, hollowed at the foot, closing as a dome.
+    let shape = radius * (0.78 + 0.22 * smoothstep(0, top * 0.35, up)) * sqrt(saturate(1 - pow(saturate(up / top), 4)));
+    let tower = own > 0.25 && up < top ? shape - far + fbm(p.x / 11, p.y / 15, p.z / 11, 2) * 2.5 : -4;
+    max(tower, ground + fbm(p.x / 50, p.z / 50, 3) * 4 - p.y)
+}
+
+// Islands of every size with beaches, over a sea floor.
+fn archipelago(p, sea, height, size) {
+    let wx = p.x + fbm(p.x / 80, p.z / 80, 3) * size * 0.15;
+    let n = fbm(wx / size, p.z / size, 5);
+    let under = smoothstep(-0.35, 0.08, n);
+    let above = smoothstep(0.1, 0.6, n);
+    let hill = pow(above, 1.5) * height * (0.7 + 0.3 * ridged(p.x / 70, p.z / 70, 3));
+    sea - 28 + under * 30 + hill - p.y
+}
+
+// Cones with a crater and gullies down their sides. How far apart they are is 5 times the radius.
+fn volcano(p, ground, height, radius) {
+    let size = radius * 5;
+    let far = cellDistance(p.x / size, p.z / size, 0.7) * size + fbm(p.x / 35, p.z / 35, 3) * radius * 0.05;
+    let t = saturate(1 - far / radius);
+    let cone = pow(t, 1.7) * height;
+    let gullies = ridged(p.x / 28, p.z / 28, 3) * 9 * t * (1 - t) * 2;
+    // Inside of the rim it goes down again.
+    let rim = radius * 0.17;
+    let mouth = pow(1 - 0.17, 1.7) * height;
+    let side = cone - gullies;
+    let crater = mouth - (1 - smoothstep(rim * 0.45, rim, far)) * height * 0.3;
+    ground + (far < rim ? min(crater, mouth) : side) + fbm(p.x / 60, p.z / 60, 3) * 4 - p.y
+}
+
+// Islands in the sky: flat above, hanging rock below. Nothing else, so the rest is air.
+fn floatingIslands(p, middle, size, thickness) {
+    let n = fbm(p.x / size, p.z / size, 4);
+    let t = smoothstep(0.08, 0.5, n);
+    let level = middle + noise(p.x / size / 3, p.z / size / 3) * thickness * 0.6;
+    let top = level + t * thickness * 0.2 + fbm(p.x / 40, p.z / 40, 3) * 3 * t;
+    let rock = 0.55 + 0.45 * ridged(p.x / 26, p.z / 26, 3);
+    let bottom = level - pow(t, 1.3) * thickness * rock;
+    t <= 0 ? -1 : min(top - p.y, p.y - bottom)
+}
+
+// A long cliff that leans over what is below it. reach is how far.
+fn overhangCliff(p, ground, height, reach) {
+    let size = height * 5;
+    let line = noise(p.x / size, p.z / size) * size * 0.6 + fbm(p.x / 28, p.z / 28, 3) * 5;
+    let up = saturate((p.y - ground) / height);
+    let out2 = line + reach * smoothstep(0.1, 0.75, up) - reach * 0.5 + fbm(p.x / 16, p.y / 12, p.z / 16, 2) * 3;
+    let high = ground + height + fbm(p.x / 70, p.z / 70, 3) * 6;
+    let low = ground + fbm(p.x / 45, p.z / 45, 3) * 4;
+    max(low - p.y, min(high - p.y, out2))
+}
+
+// Stone arches, each turned its own way, over rolling ground. radius is of the arch, thickness of the rock.
+fn naturalArch(p, ground, radius, thickness) {
+    let size = radius * 6;
+    let cx = cellX(p.x / size, p.z / size, 0.6) * size;
+    let cz = cellZ(p.x / size, p.z / size, 0.6) * size;
+    let turn = cellValue(p.x / size, p.z / size, 0.6) * 360;
+    let q = rotateY(vec3(p.x - cx, p.y - ground, p.z - cz), turn);
+    let thick = thickness * (1.25 - 0.45 * saturate(q.y / radius));
+    let rock = thick - hypot2(length(vec2(q.x, q.y * 1.15)) - radius, q.z) + fbm(p.x / 13, p.y / 13, p.z / 13, 3) * thickness * 0.35;
+    smax(rock, ground + fbm(p.x / 60, p.z / 60, 3) * 5 - p.y, 4)
+}

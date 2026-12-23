@@ -13,4 +13,24 @@ public interface Expression {
 
     @Contract(pure = true)
     double evaluate(@Nullable Context context, double... args);
+    
+    /*
+     * The same without an array for the arguments: compiled expressions have the one with their number of arguments.
+     */
+    
+    default double evaluate(@Nullable Context context, double a) {
+        return evaluate(context, new double[]{ a });
+    }
+    
+    default double evaluate(@Nullable Context context, double a, double b) {
+        return evaluate(context, new double[]{ a, b });
+    }
+    
+    default double evaluate(@Nullable Context context, double a, double b, double c) {
+        return evaluate(context, new double[]{ a, b, c });
+    }
+    
+    default double evaluate(@Nullable Context context, double a, double b, double c, double d) {
+        return evaluate(context, new double[]{ a, b, c, d });
+    }
 }
