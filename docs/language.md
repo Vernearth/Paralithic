@@ -5,7 +5,7 @@ ground, `y` grows upwards, and distances are blocks. The examples have `x`, `y` 
 
 ## Variables and blocks
 
-```math
+```rust
 let base = 64;                       // never changes
 var h = noise(x / 200, z / 200) * 30;  // can change
 h += noise(x / 40, z / 40) * 5;      // = += -= *= /=
@@ -20,7 +20,7 @@ gone after it. What is written twice is calculated once, so give names to make i
 
 ## Conditions
 
-```math
+```rust
 let h = y < 40 ? 10 : 20;
 let k = if h > 15 && x > 0 { h * 2 } else if z > 0 { 5 } else { 0 };
 if(k > 10, k, h)
@@ -30,7 +30,7 @@ if(k > 10, k, h)
 
 ## Loops
 
-```math
+```rust
 var sum = 0;
 var size = 1;
 for i in 0..4 {
@@ -47,7 +47,7 @@ sum + n
 
 ## Functions
 
-```math
+```rust
 fn hill(cx, cz, radius) = 1 - saturate(length(xz - vec2(cx, cz)) / radius);
 fn soft(v) {
     let t = saturate(v);
@@ -60,14 +60,14 @@ A function can take another (`fn twice(f, v) = f(f(v))`), and call itself when a
 `include "math/mine.math"` reads functions and `let`s from a file of the pack. `include "recipes"` has whole landscapes:
 hills, mesa, canyon, fjord, karst, archipelago, volcano, floatingIslands, overhangCliff, naturalArch.
 
-```math
+```rust
 include "recipes"
 max(karst(xyz, 66, 70, 60), hills(xyz, 60, 12, 150))
 ```
 
 ## Vectors
 
-```math
+```rust
 let p = vec3(x, y - 80, z);          // xyz is vec3(x, y, z), xz is vec2(x, z)
 let q = rotateY(p, 30) * 0.5 + 1;    // arithmetic goes part by part
 q.x + length(q.xz) + dot(p, q) + q.xzy.y
@@ -77,7 +77,7 @@ q.x + length(q.xz) + dot(p, q) + q.xzy.y
 
 ## Curves and lists
 
-```math
+```rust
 let continent = noise(x / 900, z / 900);
 let height = spline(continent, [-1: 20, -0.1: 50, 0: 64, 0.2: 70, 0.6: 120, 1: 200]);
 let line = curve(y, [0: 1, 100: 0]);       // straight between points
@@ -94,7 +94,7 @@ height + line + level + [3, 5, 9][floor(random(x, z) * 3)] - y
   looks 4 blocks away. They calculate `e` more times: use them on what is cheap, or inside of `lowres`.
 - `lowres(e, 8)`: calculates `e` every 8 blocks of x and z (and of y with `lowres(e, 8, 4)`) and goes straight between them.
 
-```math
+```rust
 let h = noise(x / 150, z / 150) * 40;
 let steep = lowres(slope(h, 2), 8);
 let wild = warp(noise(x / 60, y / 60, z / 60), noise(z / 90, x / 90) * 25, 0);
@@ -111,7 +111,7 @@ Together: `union`, `subtract(a, b)` (a without b), `intersect`; with `s` in fron
 `sunion(a, b, 6)`, `ssubtract`, `sintersect`. `solid(d, blocks)` turns a distance into a density from -1 to 1. `shell(d, thickness)` is hollow. Moving the place: `p - vec3(...)`, `rotateX` `rotateY` `rotateZ(p, degrees)`,
 `twist(p, degreesPerBlock)`, `bend(p, degreesPerBlock)`, `repeat(p, size)`, `mirrorX(p)`, `mirrorZ(p)`, `around(p, n)`.
 
-```math
+```rust
 let p = repeat(xyz - vec3(0, 90, 0), 160);
 let ring = arch(rotateY(p, 40), 30, 6 + noise(x / 9, y / 9, z / 9) * 2);
 let ball = sphere(p - vec3(0, 34, 0), 11);
@@ -144,7 +144,7 @@ What a pack registers with one of these names is used instead of it.
 
 ## Outputs
 
-```math
+```rust
 let h = noise(x / 120, z / 120) * 30 + 64;
 out cave = 0.1 - abs(noise(x / 30, y / 20, z / 30));
 h - y

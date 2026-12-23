@@ -40,7 +40,7 @@ class ExamplesTest {
     /** Each one is a landscape: ground below, air above, and not flat between them. */
     @Test
     void terrains() throws Exception {
-        List<String> blocks = blocks("math");
+        List<String> blocks = blocks("rust");
         assertTrue(blocks.size() >= 20);
         for(String text : blocks) {
             CompiledExpression terrain = Fuzz.compile(text, "y");
@@ -62,7 +62,7 @@ class ExamplesTest {
     
     @Test
     void beforeAndAfterAreTheSame() throws Exception {
-        CompiledExpression before = Fuzz.compile(blocks("math").get(0), "y"), after = Fuzz.compile(blocks("math").get(1), "y");
+        CompiledExpression before = Fuzz.compile(blocks("rust").get(0), "y"), after = Fuzz.compile(blocks("rust").get(1), "y");
         for(int x = -900; x < 900; x += 13) assertEquals(before.evaluate(Fuzz.seed(3), x, 70, x * 0.7), after.evaluate(Fuzz.seed(3), x, 70, x * 0.7), 1e-9);
     }
     

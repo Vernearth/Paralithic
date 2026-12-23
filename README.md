@@ -4,7 +4,7 @@ A fork of [Paralithic](https://github.com/PolyhedralDev/Paralithic) 0.8.1 by Pol
 
 The original evaluates one formula. This fork has a new compiler, with a whole language for terrain, and it is faster on the expressions you already have. It is not made or supported by Polyhedral Development.
 
-```math
+```rust
 let p = repeat(xyz - vec3(0, 90, 0), 160);
 let ring = arch(rotateY(p, 40), 30, 6 + noise(x / 9, y / 9, z / 9) * 2);
 let ball = sphere(p - vec3(0, 34, 0), 11);

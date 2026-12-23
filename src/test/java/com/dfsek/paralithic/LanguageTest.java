@@ -327,7 +327,7 @@ class LanguageTest {
     @Test
     void documentation() throws Exception {
         String text = java.nio.file.Files.readString(java.nio.file.Path.of("docs/language.md"));
-        var blocks = java.util.regex.Pattern.compile("```math\\R(.*?)```", java.util.regex.Pattern.DOTALL).matcher(text);
+        var blocks = java.util.regex.Pattern.compile("```rust\\R(.*?)```", java.util.regex.Pattern.DOTALL).matcher(text);
         int count = 0;
         while(blocks.find()) {
             count++;
