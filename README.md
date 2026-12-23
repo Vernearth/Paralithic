@@ -22,10 +22,17 @@ This makes a stone arch with a ball melted into it, every 160 blocks, over flat 
 - **Ready landscapes** with `include "recipes"`: hills, mesa, canyon, fjord, karst, archipelago, volcano, floating islands, overhanging cliff and natural arch.
 - **Several results from one text** with `out`, so terrain and caves can share the same calculation.
 - **World files:** maps, regions, rivers, and rules that choose biomes, ground and plants. [Our fork of Terra](https://github.com/Vernearth/Terra) uses them.
-- **Clear errors:** the line, an arrow, and the name you probably meant.
+- **Clear errors:** the line, the column, and the name you probably meant.
 - **A look inside:** the value of every variable, and what each one costs.
 
-The whole language, with examples that the tests run, is in [docs/language.md](docs/language.md).
+Below, one of the [ready landscapes](https://github.com/Vernearth/Terra/blob/main/docs/showcase.md#ready-landscapes) in our fork of Terra. It is `karst(xyz, 66, 70, 60)`.
+
+![Karst towers](https://raw.githubusercontent.com/Vernearth/Terra/main/docs/images/landscape-karst.jpg)
+
+- **[Examples](docs/examples.md):** more than twenty terrains to copy, and the Java code to run them.
+- **[The language](docs/language.md):** everything it has.
+
+The tests run the examples of both pages.
 
 ## Performance
 
