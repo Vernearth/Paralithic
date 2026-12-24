@@ -56,6 +56,11 @@ sealed interface Ast {
     }
 
 
+    /** fast { ... }: this part with another mode. */
+    record InMode(Pos pos, com.dfsek.paralithic.eval.parser.Mode mode, Block body) implements Ast {
+    }
+
+
     /** Statements and the value at the end; result is null in the body of an if or a for that only assigns. */
     record Block(Pos pos, List<Statement> statements, Ast result) implements Ast {
     }
@@ -68,6 +73,11 @@ sealed interface Ast {
 
     /** let name = value; or var name = value; */
     record Let(Pos pos, String name, Ast value, boolean mutable) implements Statement {
+    }
+
+
+    /** param name = 40 in 0..100; low and high are null without a range. */
+    record Param(Pos pos, String name, Ast value, Ast low, Ast high) implements Statement {
     }
 
 

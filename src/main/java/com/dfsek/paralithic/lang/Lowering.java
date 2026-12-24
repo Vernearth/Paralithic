@@ -1,5 +1,6 @@
 package com.dfsek.paralithic.lang;
 
+import com.dfsek.paralithic.eval.parser.Mode;
 import com.dfsek.paralithic.eval.tokenizer.ParseError;
 import com.dfsek.paralithic.eval.tokenizer.Position;
 import com.dfsek.paralithic.functions.Function;
@@ -11,6 +12,15 @@ import com.dfsek.paralithic.lang.Graph.Native;
 import com.dfsek.paralithic.lang.Graph.Node;
 import com.dfsek.paralithic.lang.Graph.Op;
 
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectRBTreeSet;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import java.lang.reflect.Method;
 import java.util.*;
 
@@ -80,7 +90,7 @@ final class Lowering {
         private final Env parent;
         /** The body of a function: what is around it can be read and not changed. */
         private final boolean function;
-        private final Map<String, Cell> names = new LinkedHashMap<>();
+        private final Map<String, Cell> names = new Object2ObjectLinkedOpenHashMap<>();
 
         private Env(Env parent, boolean function) {
             this.parent = parent;
@@ -107,11 +117,22 @@ final class Lowering {
         }
     }
 
-    final Graph graph = new Graph();
+    final Graph graph;
+    final Labels labels;
     /** What the lets, vars and outs of the outermost block are worth at the end. */
-    final Map<String, Node> names = new LinkedHashMap<>();
-    final Map<String, Node> outputs = new LinkedHashMap<>();
+    final Map<String, Node> names = new Object2ObjectLinkedOpenHashMap<>();
+    final Map<String, Node> outputs = new Object2ObjectLinkedOpenHashMap<>();
 
+    private final Derive derive;
+    private final Params params;
+    /** Inside of what is not written where the warnings would say: a function, an include, what the parts of a file share. */
+    private int away = 0;
+    /** Inside of a function that is not in the text being read: what it makes is of the line that calls it. */
+    private int foreign = 0;
+    private int branches = 0;
+    private String file = null;
+    private Ranges.Everywhere everywhere = null;
+    private final Map<List<Double>, double[]> paths = new Object2ObjectOpenHashMap<>();
     private final Source source;
     private final List<ParseError> errors, warnings;
     /** Names of the arguments, by index. */
@@ -119,7 +140,7 @@ final class Lowering {
     private final Map<String, Double> constants;
     private Map<String, Function> functions;
     private final Words words;
-    private final Set<String> warned = new HashSet<>();
+    private final Set<String> warned = new ObjectOpenHashSet<>();
     /** The orders found so far, the condition to reach the place being read, and what kind of thing an order is. */
     private List<Order> orders = null;
     private Node path;
@@ -131,12 +152,16 @@ final class Lowering {
     private int depth = 0, steps = 0, looping = 0;
     private static final int STEPS = 3_000_000;
     private boolean arguable = true;
-    private final Set<String> including = new LinkedHashSet<>();
-    private final Map<Method, Native> methods = new HashMap<>();
-    private final Map<List<Object>, LowRes> grids = new HashMap<>();
+    private final Set<String> including = new ObjectLinkedOpenHashSet<>();
+    private final Map<Method, Native> methods = new Object2ObjectOpenHashMap<>();
+    private final Map<List<Object>, LowRes> grids = new Object2ObjectOpenHashMap<>();
 
-    Lowering(Source source, List<String> arguments, Map<String, Double> constants, Map<String, Function> functions, Words words,
+    Lowering(String label, Mode mode, Params params, Source source, List<String> arguments, Map<String, Double> constants, Map<String, Function> functions, Words words,
              List<ParseError> errors, List<ParseError> warnings) {
+        this.graph = new Graph(mode);
+        this.labels = new Labels(label);
+        this.derive = new Derive(graph);
+        this.params = params;
         this.source = source;
         this.arguments = arguments;
         this.constants = constants;
@@ -180,7 +205,7 @@ final class Lowering {
     List<Order> places(WorldFile.Raw part, String kind) {
         return attempt(part.pos(), () -> {
             Env env = shared(part);
-            orders = new ArrayList<>();
+            orders = new ObjectArrayList<>();
             path = graph.constant(1);
             placed = kind;
             for(Ast.Statement statement : part.body().statements()) statement(statement, env);
@@ -192,7 +217,7 @@ final class Lowering {
     RegionProgram region(WorldFile.Region region) {
         return attempt(region.raw().pos(), () -> {
             Env env = shared(region.raw());
-            passes = new ArrayList<>();
+            passes = new ObjectArrayList<>();
             for(Ast.Statement step : region.raw().body().statements()) step(step, env);
             Ast value = region.raw().body().result();
             pass(gridCount++, value, env);
@@ -228,7 +253,7 @@ final class Lowering {
     }
 
     private void pass(int target, Ast value, Env env) {
-        reads = new ArrayList<>();
+        reads = new ObjectArrayList<>();
         Node node = number(value(value, env), value.pos(), "The value of a grid");
         passes.add(new RegionProgram.Pass(target, compiled(node), reads, 0, 0, 0));
         reads = null;
@@ -262,7 +287,7 @@ final class Lowering {
         // The condition is a grid of its own, made before the one being read.
         List<RegionProgram.Read> outer = reads;
         // It starts with what was read outside, so a value from there is still the same argument here.
-        reads = new ArrayList<>(outer);
+        reads = new ObjectArrayList<>(outer);
         Node condition = number(value(call.args().get(0), env), call.args().get(0).pos(), "The condition");
         if(!condition.loops.isEmpty()) throw new Fail(call.pos(), "nearest can't use the variables of a loop around it");
         int target = gridCount++;
@@ -285,7 +310,7 @@ final class Lowering {
             strength = given.value;
         }
         List<RegionProgram.Read> outer = reads;
-        reads = new ArrayList<>(outer);
+        reads = new ObjectArrayList<>(outer);
         Node height = number(value(call.args().get(0), env), call.args().get(0).pos(), "The height");
         if(!height.loops.isEmpty()) throw new Fail(call.pos(), "erode can't use the variables of a loop around it");
         int target = gridCount++;
@@ -297,6 +322,7 @@ final class Lowering {
     /** What is around the parts of a file. */
     private Env shared(WorldFile.Raw part) {
         Env env = new Env(Library.ENV, false);
+        away++;
         for(WorldFile.Shared one : part.shared()) {
             try {
                 statement(one.statement, env);
@@ -308,6 +334,7 @@ final class Lowering {
                 env.names.put(let.name(), new Cell(new Broken(fail), false));
             }
         }
+        away--;
         return env;
     }
 
@@ -331,6 +358,7 @@ final class Lowering {
     private void statement(Ast.Statement statement, Env env) {
         switch(statement) {
             case Ast.Let let -> declare(env, let.name(), new Cell(value(let.value(), env), let.mutable()), let.pos());
+            case Ast.Param param -> declare(env, param.name(), new Cell(new Num(param(param, env)), false), param.pos());
             case Ast.Assign assign -> {
                 Cell cell = changeable(assign.name(), env, assign.pos());
                 Val value = value(assign.value(), env);
@@ -371,6 +399,8 @@ final class Lowering {
     private void declare(Env env, String name, Cell cell, Position pos) {
         // Another let with the same name hides the first, as in most languages with let: it is how steps are written.
         env.names.put(name, cell);
+        if(cell.value instanceof Num num) labels.name(num.node, name);
+        else if(cell.value instanceof Vec vec) for(int i = 0; i < vec.parts.length; i++) labels.name(vec.parts[i], name + "_" + "xyz".charAt(i));
     }
 
     private Cell changeable(String name, Env env, Position pos) {
@@ -395,6 +425,8 @@ final class Lowering {
             if(taken != null) block(taken, env);
             return;
         }
+        certain(condition, branch.pos());
+        branches++;
         Map<Cell, Val> before = mutable(env), then, otherwise;
         Node outer = path;
         if(orders != null) path = graph.and(outer, condition);
@@ -404,12 +436,13 @@ final class Lowering {
         if(orders != null) path = graph.and(outer, graph.not(condition));
         if(branch.otherwise() != null) block(branch.otherwise(), env);
         path = outer;
+        branches--;
         otherwise = mutable(env);
         for(Cell cell : before.keySet()) cell.value = select(condition, then.get(cell), otherwise.get(cell), branch.pos());
     }
 
     private static Map<Cell, Val> mutable(Env env) {
-        Map<Cell, Val> out = new IdentityHashMap<>();
+        Map<Cell, Val> out = new Reference2ObjectOpenHashMap<>();
         for(Env at = env; at != null; at = at.function ? null : at.parent) {
             for(Cell cell : at.names.values()) if(cell.mutable) out.put(cell, cell.value);
         }
@@ -446,12 +479,12 @@ final class Lowering {
 
     /** A loop that stays a loop. Its variables are the counter and everything of outside that its body changes. */
     private void loop(Position pos, String counter, Node from, Node to, Node step, Ast condition, Ast.Block body, Env env) {
-        Set<String> changed = new LinkedHashSet<>();
-        assigned(body, new HashSet<>(), changed);
+        Set<String> changed = new ObjectLinkedOpenHashSet<>();
+        assigned(body, new ObjectOpenHashSet<>(), changed);
         Loop loop = new Loop(Loop.most(looping));
-        List<Node> first = new ArrayList<>();
+        List<Node> first = new ObjectArrayList<>();
         if(counter != null) first.add(from);
-        Map<Cell, Integer> places = new LinkedHashMap<>();
+        Map<Cell, Integer> places = new Object2IntLinkedOpenHashMap<>();
         for(String name : changed) {
             Cell cell = env.find(name);
             if(cell == null || !cell.mutable) continue; // reported when its assignment is read
@@ -484,7 +517,7 @@ final class Lowering {
 
     /** The names a block changes that are not its own. */
     private static void assigned(Ast.Block block, Set<String> own, Set<String> out) {
-        own = new HashSet<>(own);
+        own = new ObjectOpenHashSet<>(own);
         for(Ast.Statement statement : block.statements()) {
             switch(statement) {
                 case Ast.Let let -> own.add(let.name());
@@ -509,19 +542,29 @@ final class Lowering {
             env.names.putAll(Library.RECIPES.names);
             return;
         }
+        if(include.path().equals("caves")) {
+            env.names.putAll(Library.CAVES.names);
+            return;
+        }
         String text;
         try {
             text = source.include(include.path());
         } catch(Exception e) {
             throw new Fail(include.pos(), "Could not include \"" + include.path() + "\": " + e.getMessage());
         }
-        List<ParseError> found = new ArrayList<>();
+        List<ParseError> found = new ObjectArrayList<>();
         Ast.Block file = SyntaxParser.read(text, true, found, warnings);
         if(!found.isEmpty()) throw new Fail(include.pos(), "In \"" + include.path() + "\": " + found.get(0).getMessage().trim());
+        String outside = this.file;
+        this.file = include.path();
+        away++;
         try {
             for(Ast.Statement statement : file.statements()) statement(statement, env);
         } catch(Fail fail) {
             throw new Fail(include.pos(), "In \"" + include.path() + "\", line " + fail.pos.getLine() + ": " + fail.getMessage());
+        } finally {
+            this.file = outside;
+            away--;
         }
     }
 
@@ -598,7 +641,7 @@ final class Lowering {
     private Val select(Node condition, Val then, Val otherwise, Position pos) {
         if(then == otherwise) return then;
         if(then instanceof Thing a && otherwise instanceof Thing b) {
-            Map<String, Node> kinds = new LinkedHashMap<>();
+            Map<String, Node> kinds = new Object2ObjectLinkedOpenHashMap<>();
             a.kinds.forEach((kind, node) -> {
                 if(b.kinds.containsKey(kind)) kinds.put(kind, graph.select(condition, node, b.kinds.get(kind)));
             });
@@ -614,6 +657,14 @@ final class Lowering {
     private Val value(Ast ast, Env env) {
         // What repeats adds nothing to the graph, so its size alone does not stop a function that calls itself twice.
         if(++steps > STEPS) throw new Graph.TooBig();
+        Graph.Place before = graph.at;
+        if(foreign == 0 && (before == null || before.line() != ast.pos().line() || !Objects.equals(before.file(), file))) graph.at = new Graph.Place(file, ast.pos().line());
+        Val value = read(ast, env);
+        graph.at = before;
+        return value;
+    }
+
+    private Val read(Ast ast, Env env) {
         return switch(ast) {
             case Ast.Num num -> new Num(graph.constant(num.value()));
             case Ast.Name name -> name(name, env);
@@ -628,19 +679,33 @@ final class Lowering {
             case Ast.Binary binary -> {
                 Val left = value(binary.left(), env), right = value(binary.right(), env);
                 if(left instanceof Thing || right instanceof Thing) yield same(binary, left, right);
+                if(binary.op().equals("/") || binary.op().equals("%")) for(Node by : parts(right, binary.pos())) divides(by, binary.pos());
                 yield each(binary.pos(), "'" + binary.op() + "'", in -> binary(binary.op(), in[0], in[1]), left, right);
             }
             case Ast.If branch -> {
                 Node condition = number(value(branch.condition(), env), branch.condition().pos(), "The condition");
                 // A side that is never taken is not read: it is how a function that calls itself ends.
                 if(condition.isConst()) yield value(condition.value != 0 ? branch.then() : branch.otherwise(), env);
-                yield select(condition, value(branch.then(), env), value(branch.otherwise(), env), branch.pos());
+                certain(condition, branch.pos());
+                branches++;
+                Val then = value(branch.then(), env), otherwise = value(branch.otherwise(), env);
+                branches--;
+                yield select(condition, then, otherwise, branch.pos());
+            }
+            case Ast.InMode in -> {
+                Mode outside = graph.mode();
+                graph.mode(in.mode());
+                try {
+                    yield block(in.body(), env);
+                } finally {
+                    graph.mode(outside);
+                }
             }
             case Ast.Block block -> block(block, env);
             case Ast.Items items -> {
-                List<Node> keys = items.keys() == null ? null : new ArrayList<>();
+                List<Node> keys = items.keys() == null ? null : new ObjectArrayList<>();
                 if(keys != null) for(Ast key : items.keys()) keys.add(number(value(key, env), key.pos(), "A key"));
-                List<Val> values = new ArrayList<>();
+                List<Val> values = new ObjectArrayList<>();
                 for(Ast value : items.values()) values.add(value(value, env));
                 yield new Items(keys, values);
             }
@@ -676,7 +741,7 @@ final class Lowering {
     private Thing thing(String name) {
         Map<String, Integer> found = words.things(name);
         if(found.isEmpty()) return null;
-        Map<String, Node> kinds = new LinkedHashMap<>();
+        Map<String, Node> kinds = new Object2ObjectLinkedOpenHashMap<>();
         found.forEach((kind, number) -> kinds.put(kind, graph.constant(number)));
         return new Thing(name, kinds);
     }
@@ -787,7 +852,7 @@ final class Lowering {
     }
 
     private static Set<String> visible(Env env) {
-        Set<String> all = new TreeSet<>();
+        Set<String> all = new ObjectRBTreeSet<>();
         for(Env at = env; at != null; at = at.parent) {
             at.names.forEach((name, cell) -> {
                 if(!(cell.value instanceof Fun)) all.add(name);
@@ -884,7 +949,7 @@ final class Lowering {
         if(special != null) return special;
         List<Native> natives = Functions.ALL.get(name);
         if(natives != null) return natives(call, natives, args(call, env));
-        Set<String> all = new TreeSet<>(functions.keySet());
+        Set<String> all = new ObjectRBTreeSet<>(functions.keySet());
         all.addAll(Functions.ALL.keySet());
         all.addAll(SPECIAL);
         for(Env at = env; at != null; at = at.parent) at.names.forEach((n, c) -> {
@@ -896,7 +961,7 @@ final class Lowering {
 
     private Val naming(Ast.Call call, Words.Naming naming, Env env) {
         String text = null;
-        List<Node> numbers = new ArrayList<>();
+        List<Node> numbers = new ObjectArrayList<>();
         for(int i = 0; i < call.args().size(); i++) {
             Ast arg = call.args().get(i);
             if(i == naming.place()) {
@@ -922,7 +987,7 @@ final class Lowering {
     }
 
     private List<Val> args(Ast.Call call, Env env) {
-        List<Val> args = new ArrayList<>();
+        List<Val> args = new ObjectArrayList<>();
         for(Ast arg : call.args()) args.add(value(arg, env));
         return args;
     }
@@ -934,7 +999,14 @@ final class Lowering {
         }
         Env env = new Env(fun.closure, true);
         for(int i = 0; i < args.size(); i++) env.names.put(parameters.get(i), new Cell(args.get(i), false));
-        if(!Library.of(fun)) return deeper(call, () -> value(fun.fn.body(), env));
+        if(!Library.of(fun)) {
+            away++;
+            Val value = deeper(call, () -> value(fun.fn.body(), env));
+            away--;
+            return value;
+        }
+        foreign++;
+        away++;
         // The library uses its own functions, not the ones of the pack that have the same name, and does not see x, y and z.
         Map<String, Function> before = functions;
         boolean arguableBefore = arguable;
@@ -945,6 +1017,8 @@ final class Lowering {
         } catch(Fail fail) {
             throw new Fail(call.pos(), call.name() + "(" + String.join(", ", parameters) + "): " + fail.getMessage());
         } finally {
+            foreign--;
+            away--;
             functions = before;
             arguable = arguableBefore;
         }
@@ -961,7 +1035,7 @@ final class Lowering {
 
     /** noise(p) is noise(p.x, p.z): a vector can go where its numbers would. */
     private static Node[] flat(List<Val> args, Position pos) {
-        List<Node> out = new ArrayList<>();
+        List<Node> out = new ObjectArrayList<>();
         for(Val arg : args) out.addAll(Arrays.asList(parts(arg, pos)));
         return out.toArray(Node[]::new);
     }
@@ -989,6 +1063,8 @@ final class Lowering {
     private Val inline(Ast.Call call, Definition definition, Node[] args) {
         Map<String, Function> before = functions;
         boolean arguableBefore = arguable;
+        foreign++;
+        away++;
         functions = definition.functions();
         arguable = false; // x inside of it is not the x of here
         try {
@@ -1003,6 +1079,8 @@ final class Lowering {
                 }
             });
         } finally {
+            foreign--;
+            away--;
             functions = before;
             arguable = arguableBefore;
         }
@@ -1034,7 +1112,7 @@ final class Lowering {
 
     // ------------------------------------------------------------------ what is not a function of numbers
 
-    static final List<String> SPECIAL = List.of("if", "vec2", "vec3", "sum", "curve", "spline", "steps", "pick", "len", "at", "warp", "grad", "slope", "lowres");
+    static final List<String> SPECIAL = List.of("if", "vec2", "vec3", "sum", "curve", "spline", "steps", "pick", "len", "at", "warp", "grad", "slope", "lowres", "gradient", "steepness", "path", "pathAlong", "pathValue", "bake");
 
     private Val special(Ast.Call call, Env env) {
         Position pos = call.pos();
@@ -1078,13 +1156,13 @@ final class Lowering {
             }
             case "at" -> {
                 if(args.size() < 2) throw new Fail(pos, "at(expression, x, z) or at(expression, x, y, z)");
-                List<Val> where = new ArrayList<>();
+                List<Val> where = new ObjectArrayList<>();
                 for(Ast arg : args.subList(1, args.size())) where.add(value(arg, env));
                 return moved(value(args.get(0), env), flat(where, pos), pos);
             }
             case "warp" -> {
                 if(args.size() < 2) throw new Fail(pos, "warp(expression, dx, dz) or warp(expression, dx, dy, dz)");
-                List<Val> by = new ArrayList<>();
+                List<Val> by = new ObjectArrayList<>();
                 for(Ast arg : args.subList(1, args.size())) by.add(value(arg, env));
                 Node[] offset = flat(by, pos);
                 if(offset.length == 1) throw new Fail(pos, "warp needs how much to move on each side: dx, dz or dx, dy, dz");
@@ -1107,6 +1185,22 @@ final class Lowering {
                 if(call.name().equals("grad")) return of(out);
                 return new Num(graph.call(Functions.SQRT, graph.add(graph.mul(out[0], out[0]), graph.mul(out[1], out[1]))));
             }
+            case "gradient", "steepness" -> {
+                need(call, 1, call.name() + "(expression)");
+                Node node = number(value(args.get(0), env), args.get(0).pos(), "The expression");
+                if(reads != null && node.args >>> arguments.size() != 0) throw new Fail(pos, STAYS);
+                if(node.stateful || !node.loops.isEmpty()) throw new Fail(pos, call.name() + " can't look inside of a loop around it, or of what is different each time it is asked");
+                Node[] place = place(2, pos);
+                Node x = derive.of(node, place[0].index), z = derive.of(node, place[1].index);
+                if(call.name().equals("gradient")) return of(x, z);
+                return new Num(graph.call(Functions.SQRT, graph.add(graph.mul(x, x), graph.mul(z, z))));
+            }
+            case "path", "pathAlong", "pathValue" -> {
+                return path(call, env);
+            }
+            case "bake" -> {
+                return bake(call, env);
+            }
             case "lowres" -> {
                 if(args.size() < 2 || args.size() > 3) throw new Fail(pos, "lowres(expression, blocks) or lowres(expression, blocks, blocks up)");
                 Node node = number(value(args.get(0), env), args.get(0).pos(), "The expression");
@@ -1121,13 +1215,146 @@ final class Lowering {
                 if((node.args & ~axes) != 0) throw new Fail(pos, "lowres only works for what depends on x, y and z");
                 boolean flat = (node.args & y.args) == 0;
                 LowRes data = grids.computeIfAbsent(List.of(node, step.value, up.value), k ->
-                    new LowRes(node, step.value, up.value, flat, arguments.size(), new int[]{ place[0].index, place.length == 3 ? y.index : -1, z.index }));
+                    new LowRes(node, step.value, up.value, flat, arguments.size(), new int[]{ place[0].index, place.length == 3 ? y.index : -1, z.index }, labels));
                 return new Num(graph.lowRes(data, place[0], flat ? graph.constant(0) : y, z));
             }
             default -> {
                 return null;
             }
         }
+    }
+
+    /** What stays known beforehand, as a number. */
+    private double known(Ast ast, Env env, String what) {
+        Node node = number(value(ast, env), ast.pos(), what);
+        if(!node.isConst() || !Double.isFinite(node.value)) throw new Fail(ast.pos(), what + " is a number that is known beforehand");
+        return node.value;
+    }
+
+    private Node param(Ast.Param param, Env env) {
+        double value = known(param.value(), env, "The value of a param");
+        double low = param.low() == null ? Double.NEGATIVE_INFINITY : known(param.low(), env, "The least it can be");
+        double high = param.high() == null ? Double.POSITIVE_INFINITY : known(param.high(), env, "The most it can be");
+        if(!(low <= value && value <= high)) throw new Fail(param.pos(), "'" + param.name() + "' starts with " + value + ", which is not in " + low + ".." + high);
+        if(params == null) return graph.constant(value);
+        try {
+            Params.Param known = params.declare(param.name(), value, low, high);
+            return params.fixed() ? graph.constant(known.value) : graph.param(known);
+        } catch(IllegalArgumentException e) {
+            throw new Fail(param.pos(), e.getMessage());
+        }
+    }
+
+    private Val path(Ast.Call call, Env env) {
+        boolean value = call.name().equals("pathValue");
+        String form = call.name() + "(x, z, " + (value ? "[[0, 0, 60], [100, 40, 50]])" : "[[0, 0], [100, 40]])");
+        if(call.args().size() < 2 || !(value(call.args().getLast(), env) instanceof Items items) || items.keys != null) throw new Fail(call.pos(), "It is " + form);
+        List<Val> place = new ObjectArrayList<>();
+        for(Ast arg : call.args().subList(0, call.args().size() - 1)) place.add(value(arg, env));
+        Node[] at = flat(place, call.pos());
+        Position pos = call.args().getLast().pos();
+        if(at.length != 2) throw new Fail(call.pos(), "The place is x and z: " + form);
+        if(items.values.size() < 2 || items.values.size() > 256) throw new Fail(pos, "A path goes through 2 to 256 points");
+        double[][] points = new double[items.values.size()][3];
+        List<Double> key = new ObjectArrayList<>();
+        for(int i = 0; i < points.length; i++) {
+            Val point = items.values.get(i);
+            Node[] parts = point instanceof Items inner && inner.keys == null ? flat(inner.values, pos) : parts(point, pos);
+            if(parts.length != 3 && (value || parts.length != 2)) throw new Fail(pos, "Each point is " + (value ? "x, z and its value" : "x and z") + ": " + form);
+            for(int k = 0; k < parts.length; k++) {
+                if(!parts[k].isConst() || !Double.isFinite(parts[k].value)) throw new Fail(pos, "The points of a path are numbers known beforehand. To bend it, move the place: path(x + noise(z / 40, x / 40) * 10, z, ...)");
+                points[i][k] = parts[k].value;
+            }
+            for(double number : points[i]) key.add(number);
+        }
+        double[] path = paths.computeIfAbsent(key, k -> Route.of(points));
+        return new Num(graph.path(value ? Route.VALUE : call.name().equals("path") ? Route.DISTANCE : Route.ALONG, path, at[0], at[1]));
+    }
+
+    /** An argument that no expression has, for what is calculated here and now. */
+    private static final int BAKED = 1000;
+
+    private Val bake(Ast.Call call, Env env) {
+        String form = "bake(function, number, from, to) or bake(function, number, from, to, steps)";
+        List<Ast> args = call.args();
+        if(args.size() < 4 || args.size() > 5) throw new Fail(call.pos(), "It is " + form);
+        Val function = value(args.get(0), env);
+        if(!(function instanceof Fun) && !(function instanceof Named)) throw new Fail(args.get(0).pos(), "The first part of bake is the name of a function of one number, and this is " + kind(function));
+        Node at = number(value(args.get(1), env), args.get(1).pos(), "The number");
+        double from = known(args.get(2), env, "Where the table starts"), to = known(args.get(3), env, "Where the table ends"), steps = args.size() == 5 ? known(args.get(4), env, "How many steps") : 256;
+        if(!(to > from)) throw new Fail(args.get(3).pos(), "The table goes from " + from + " up, and not to " + to);
+        if(steps != Math.rint(steps) || steps < 2 || steps > 65536) throw new Fail(args.get(4).pos(), "The steps are a whole number from 2 to 65536");
+        List<Val> given = List.of(new Num(graph.arg(BAKED)));
+        Val made;
+        if(function instanceof Fun fun) made = user(new Ast.Call(call.pos(), fun.fn.name(), List.of()), fun, given);
+        else {
+            Named named = (Named) function;
+            Ast.Call real = new Ast.Call(call.pos(), named.name, List.of());
+            Function target = named.functions.get(named.name);
+            made = target != null ? registered(real, target, given, env) : natives(real, Functions.ALL.get(named.name), given);
+        }
+        Node node = number(made, args.get(0).pos(), "What the function gives");
+        if((node.args & ~(1L << 63)) != 0 || !fixed(node, new ObjectOpenHashSet<>())) {
+            throw new Fail(call.pos(), "bake calculates the function beforehand, so it can only depend on its number: not on x, y, z, a param, a sampler or a noise of the world");
+        }
+        double[] table = new double[(int) steps + 3];
+        table[0] = from;
+        table[1] = to;
+        double[] place = new double[BAKED + 1];
+        for(int i = 0; i <= steps; i++) {
+            place[BAKED] = from + (to - from) * i / steps;
+            table[2 + i] = new Interpreter(null, place).value(node);
+            if(!Double.isFinite(table[2 + i])) throw new Fail(call.pos(), "The function has no value at " + place[BAKED] + ", so it can't be in a table");
+        }
+        return new Num(graph.table(Lib.TABLE_BAKED, table, at));
+    }
+
+    /** Whether it is the same in every world, and always. */
+    private static boolean fixed(Node node, Set<Node> seen) {
+        if(!seen.add(node)) return true;
+        if(node.op == Op.PARAM || node.op == Op.LOWRES || node.op == Op.CALL && ((Native) node.data).seeded()) return false;
+        if(node.op == Op.DYNAMIC && ((DynamicFunction) node.data).statefulness() != com.dfsek.paralithic.node.Statefulness.STATELESS) return false;
+        for(Node need : Codegen.needs(node)) if(!fixed(need, seen)) return false;
+        return true;
+    }
+
+    // ------------------------------------------------------------------ what is allowed and probably a mistake
+
+    private Bounds everywhere(Node node) {
+        if(everywhere == null) everywhere = new Ranges.Everywhere(arguments.size());
+        return everywhere.of(node);
+    }
+
+    private void certain(Node condition, Position pos) {
+        if(away > 0) return;
+        Bounds bounds = everywhere(condition);
+        if(bounds.nan() || bounds.low() <= 0 && bounds.high() >= 0 && !(bounds.low() == 0 && bounds.high() == 0)) return;
+        boolean always = bounds.low() != 0 || bounds.high() != 0;
+        warnings.add(ParseError.warning(pos, "The condition of this if " + (always ? "always holds, so its else" : "never holds, so what is in it") + " is not used anywhere"));
+    }
+
+    private void divides(Node by, Position pos) {
+        // Inside of an if, the if can be there for it.
+        if(away > 0 || branches > 0 || by.op == Op.SELECT) return;
+        if(by.isConst()) {
+            if(by.value == 0) warnings.add(ParseError.warning(pos, "This divides by 0"));
+            return;
+        }
+        Bounds bounds = everywhere(by);
+        if(crosses(by) || !bounds.nan() && (bounds.low() == 0 || bounds.high() == 0)) {
+            warnings.add(ParseError.warning(pos, "This divides by something that is 0 at some place, and there the result is not a number to build with. Keep it away from 0, as with max(..., 0.001)"));
+        }
+    }
+
+    /** x, x - 5 or x / 20: it goes through 0 somewhere in the world. */
+    private static boolean crosses(Node node) {
+        while(node.op != Op.ARG) {
+            if(node.op == Op.NEG) node = node.in[0];
+            else if((node.op == Op.ADD || node.op == Op.SUB || node.op == Op.MUL || node.op == Op.DIV) && node.in[1].isConst()) node = node.in[0];
+            else if((node.op == Op.ADD || node.op == Op.SUB || node.op == Op.MUL) && node.in[0].isConst()) node = node.in[1];
+            else return false;
+        }
+        return true;
     }
 
     private static void need(Ast.Call call, int count, String form) {
@@ -1151,7 +1378,7 @@ final class Lowering {
 
     private Node moved(Node node, Node[] to, Position pos) {
         if(reads != null && node.args >>> arguments.size() != 0) throw new Fail(pos, STAYS);
-        Map<Integer, Node> args = new HashMap<>();
+        Map<Integer, Node> args = new Int2ObjectOpenHashMap<>();
         args.put(axis("x").index, to[0]);
         if(to.length == 3) args.put(axis("y").index, to[1]);
         args.put(axis("z").index, to[to.length - 1]);
@@ -1227,23 +1454,26 @@ final class Lowering {
 
     /** The functions written in the language, read once. */
     static final class Library {
-        private static final Set<String> NAMES = new HashSet<>();
+        private static final Set<String> NAMES = new ObjectOpenHashSet<>();
         /** Its functions see each other. Nothing in it changes, so every expression uses the same. */
         private static final Env ENV = new Env(null, false);
         /** What include "recipes" gives. */
         private static final Env RECIPES = new Env(ENV, false);
+        /** What include "caves" gives. */
+        private static final Env CAVES = new Env(ENV, false);
         
         static {
             read("library.math", ENV);
             NAMES.addAll(ENV.names.keySet());
             read("recipes.math", RECIPES);
+            read("caves.math", CAVES);
         }
         
         private static void read(String file, Env env) {
-            List<ParseError> errors = new ArrayList<>();
+            List<ParseError> errors = new ObjectArrayList<>();
             Ast.Block block;
             try(var in = Lowering.class.getResourceAsStream("/com/dfsek/paralithic/" + file)) {
-                block = SyntaxParser.read(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8), true, errors, new ArrayList<>());
+                block = SyntaxParser.read(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8), true, errors, new ObjectArrayList<>());
             } catch(java.io.IOException e) {
                 throw new ExceptionInInitializerError(e);
             }

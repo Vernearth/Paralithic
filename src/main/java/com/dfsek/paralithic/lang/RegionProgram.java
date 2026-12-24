@@ -3,6 +3,7 @@ package com.dfsek.paralithic.lang;
 import com.dfsek.paralithic.functions.dynamic.Context;
 import com.dfsek.paralithic.functions.dynamic.DynamicFunction;
 
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import java.util.*;
 
 
@@ -62,7 +63,7 @@ public final class RegionProgram {
     }
 
     public Set<DynamicFunction> dynamics() {
-        Set<DynamicFunction> out = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<DynamicFunction> out = new ReferenceOpenHashSet<>();
         passes.forEach(pass -> out.addAll(pass.value.dynamics()));
         return out;
     }

@@ -1,6 +1,7 @@
 package com.dfsek.paralithic.lang;
 
 import com.dfsek.paralithic.functions.dynamic.Context;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import com.dfsek.paralithic.lang.Graph.Node;
 
 
@@ -24,17 +25,45 @@ public final class LowRes {
         private final long[] key = new long[KEPT], x = new long[KEPT], y = new long[KEPT], z = new long[KEPT];
         private final double[] value = new double[KEPT];
         private final boolean[] used = new boolean[KEPT];
+        private int changes = 0;
     }
 
     /** @param axes where x, y and z are in the arguments; -1 for y when there is none */
-    LowRes(Node node, double step, double up, boolean flat, int arguments, int[] axes) {
+    LowRes(Node node, double step, double up, boolean flat, int arguments, int[] axes, Labels labels) {
         this.node = node;
         this.step = step;
         this.up = up;
         this.flat = flat;
         this.arguments = arguments;
         this.axes = axes;
-        this.expression = Codegen.compile(node, arguments, -1);
+        this.expression = Codegen.compile(node, arguments, -1, labels.piece("lowres"));
+    }
+
+    /** With {@link #shared}, all that makes it different from another one. */
+    void shape(LongArrayList to) {
+        to.add(Double.doubleToRawLongBits(step));
+        to.add(Double.doubleToRawLongBits(up));
+        to.add(flat ? 1 : 0);
+        for(int axis : axes) to.add(axis);
+    }
+
+    int arguments() {
+        return arguments;
+    }
+
+    int axis(int i) {
+        return axes[i];
+    }
+
+    private volatile Ranges.Tape tape = null;
+
+    Ranges.Tape tape() {
+        Ranges.Tape known = tape;
+        return known == null ? tape = new Ranges.Tape(node) : known;
+    }
+
+    Shared shared() {
+        return expression.shared;
     }
 
     private double corner(Kept kept, Context context, long key, long x, long y, long z) {
@@ -57,6 +86,10 @@ public final class LowRes {
 
     public double sample(Context context, double x, double y, double z) {
         Kept kept = corners.get();
+        if(kept.changes != Params.changes) {
+            java.util.Arrays.fill(kept.used, false);
+            kept.changes = Params.changes;
+        }
         long key = Lib.key(context);
         x /= step;
         z /= step;

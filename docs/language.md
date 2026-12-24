@@ -118,6 +118,18 @@ let ball = sphere(p - vec3(0, 34, 0), 11);
 max(-sunion(ring, ball, 8), 64 - y)
 ```
 
+A path is a curve through points on the ground, for a river, a road or a crest. The points are numbers.
+
+- `path(x, z, [[0, 0], [100, 40], [180, 20]])`: the distance to it, in blocks.
+- `pathAlong(x, z, points)`: how far along it the closest place is, from 0 to 1.
+- `pathValue(x, z, [[0, 0, 70], [100, 40, 64]])`: each point has one more number, as the height of the water, and it goes from one to the other.
+
+```math
+let wind = noise(z / 40, x / 40) * 8;
+let river = path(x + wind, z, [[0, 0], [100, 40], [180, 20]]);
+64 - y - 6 * (1 - smoothstep(4, 14, river))
+```
+
 ## Noise and chance
 
 Without declaring a sampler, and different in each world. One hill or cell is about 1 wide: divide x and z by the size in blocks.
@@ -133,6 +145,9 @@ Without declaring a sampler, and different in each world. One hill or cell is ab
 | `cellDistance3(x, y, z, jitter)` | in three dimensions |
 | `random(x)` `(x, z)` `(x, y, z)` | 0 to 1, for each block; `hash` is the same in every world |
 
+Patterns of the ground, from 0 to 1 and about 1 wide as well: `dunes(x, z, degrees)` with the wind to that side, `cracks(x, z, width)` is 1 in
+the cracks of dry mud, `basalt(x, z)` is the height of columns, `craters(x, z, amount)` goes from -1 at the bottom to 0.3 on the rim.
+
 ## Numbers
 
 `sin cos tan asin acos atan atan2 sinh cosh tanh rad deg exp ln log(10) sqrt pow abs sign floor ceil round min max` (as many
@@ -141,6 +156,32 @@ easeIn easeOut easeInOut bias gain pulse triangle snap smin smax`, `pi`, `euler`
 For terrain: `terrace(h, size, sharpness)`, `ridge(n)`, `band(v, low, high, soft)`, `vein(n, width)`.
 
 What a pack registers with one of these names is used instead of it.
+
+### How steep it is
+
+`gradient(e)` is a vec2 with how much `e` changes for each block of x and z, and `steepness(e)` its length. They follow the rules of the
+derivative, so they cost much less than `grad` and `slope`, which calculate `e` in four places around. The numbers are a bit different:
+`slope(h, 4)` sees 4 blocks away, `steepness(h)` only here. A sampler of the pack has no rule, and is measured half a block to each side.
+
+### Tables
+
+`bake(f, v, from, to, steps)`: `f(v)`, calculated beforehand at that many steps (256 without it) and straight in between. Outside of the
+range it is the value at the end. For an expensive function of one number that does not depend on the place or the world:
+
+```math
+fn hill(v) = exp(-v * v) * 40 + pow(abs(v), 1.7);
+bake(hill, noise(x / 90, z / 90) * 3, -3, 3) + 64 - y
+```
+
+## Values to try
+
+```math
+param height = 40 in 10..80;
+noise(x / 120, z / 120) * height + 64 - y
+```
+
+It is a constant, unless the program gives the parser a `Params`: then `params.set("height", 55)` changes it everywhere without compiling again.
+`Params.fixed(values)` has the values before compiling: they stay constants and cost nothing. What is needed beforehand, as the size of a `lowres` or the points of a path, can't be a param.
 
 ## Outputs
 
@@ -165,3 +206,48 @@ An output is another result with the same variables. It costs nothing to who doe
 Nothing to do for what is usual: numbers are worked out before, equal parts are calculated once, what does not depend on `y` is
 calculated once for each column, what does not change in a loop is taken out of it. What is left to you: `lowres` for what
 changes slowly, 2D noise instead of 3D where it is enough, and an `if` around what is only needed in some places.
+
+### In a profiler
+
+The classes and methods have the names of the text. A part of a world file is `map_height_<hash>`, `ground_caves_<hash>` or `region_soft_<hash>`,
+and other expressions have the name of `new Parser().name("terrain")`. In a large one, the methods are called as the `let` they
+calculate (`gullies_3`) or the line they start at (`falls_line12_4`). Line numbers are of the text too, and 0 in an include. Expressions that
+calculate the same share a class, with the name of the first.
+
+### Modes
+
+`new Parser().mode(Mode.FAST)` says how much an expression may change to be faster. The language is the same in all of them.
+
+| Mode | What it gives up | What it does |
+|---|---|---|
+| `NORMAL` (default) | nothing | only what gives the same value |
+| `FAST` | the last digits: about 1e-11 | joins constants (`x / 3 * 3` is `x`), `x^1.5` and `x^-2` without `pow`, a shorter `sin` and `cos` |
+| `ULTRA` | about 6 digits | also approximates `sin cos tan exp ln log pow tanh atan atan2`, multiplies instead of dividing by a constant, takes out what is common in a sum |
+
+In `FAST` and `ULTRA` numbers that are not finite, and a zero that divides, can give something else. In `ULTRA` also a `floor` right at the edge of a
+cell. Changing the mode of a world that is already explored can move a few blocks where old and new chunks meet.
+
+A part can have its own: `ultra { ... }`, `fast { ... }` and `normal { ... }` are blocks with a value. What has to be exact, as the edge of a cell, stays so:
+
+```math
+let cell = normal { floor(x / 49) };
+ultra { sin(x / 30) * cos(z / 30) * 8 } + cell
+```
+
+### Looking for what is slow
+
+`expression.report()` has the lines of the text with their part of the cost, the most expensive first, and what would be faster:
+`line 2: 98% - The last octaves of this fbm are smaller than 2 blocks: 3 octaves show the same.` It is an estimate; `costs` measures.
+
+`expression.warnings()` has what is allowed and probably a mistake: a name that is never used (write `_name` to keep it), a division by something
+that is 0 somewhere, an if that always goes the same way.
+
+### Leaving out what is empty
+
+`expression.bounds(context, low, high)` is between what the result stays in a box. With `below()` all of it is air and with `above()` all of it is
+ground, for sure, so a generator does not have to ask block by block. A function of the pack can be anything, unless it is a `BoundedFunction`.
+
+### Starting faster
+
+`Language.store(folder)` keeps the classes in a file of that folder. The next start reads them instead of making them again. The folder has to be only for this,
+and only the program can write to it: what is there runs. Two programs can't share one.

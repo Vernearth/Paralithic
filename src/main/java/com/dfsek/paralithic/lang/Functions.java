@@ -1,8 +1,12 @@
 package com.dfsek.paralithic.lang;
 
+import com.dfsek.paralithic.eval.parser.Mode;
 import com.dfsek.paralithic.functions.natives.NativeMath;
 import com.dfsek.paralithic.lang.Graph.Native;
 
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectRBTreeSet;
 import java.lang.reflect.Method;
 import java.util.*;
 
@@ -12,9 +16,9 @@ public final class Functions {
     static final Native POW = math("pow", 2, 40), SQRT = math("sqrt", 1, 6), INT_POW = of(NativeMath.class, "intPow", 2, false, 20);
 
     /** By name; the ones with several take the one with the number of arguments of the call. */
-    static final Map<String, List<Native>> ALL = new HashMap<>();
+    static final Map<String, List<Native>> ALL = new Object2ObjectOpenHashMap<>();
     /** What each group does, for the errors and the documentation: name to (parameters, text). */
-    static final Set<String> SEEDED = new TreeSet<>();
+    static final Set<String> SEEDED = new ObjectRBTreeSet<>();
 
     static {
         for(String name : List.of("sin", "cos", "tan", "sinh", "cosh", "tanh", "asin", "acos", "atan", "exp", "cbrt")) add(name, math(name, 1, 25));
@@ -48,6 +52,42 @@ public final class Functions {
         seeded("cellDistance3", 4, 180);
     }
 
+    private static final Map<Native, Native> FAST = new Object2ObjectOpenHashMap<>(), ULTRA = new Object2ObjectOpenHashMap<>();
+
+    static {
+        for(String name : List.of("sin", "cos")) {
+            FAST.put(ALL.get(name).getFirst(), of(Quick.class, name, 1, false, 12));
+            ULTRA.put(ALL.get(name).getFirst(), of(Quick.class, name + "Ultra", 1, false, 8));
+        }
+        for(String name : List.of("tan", "tanh", "atan", "exp", "ln")) ULTRA.put(ALL.get(name).getFirst(), of(Quick.class, name, 1, false, 12));
+        ULTRA.put(ALL.get("log").getFirst(), of(Quick.class, "log10", 1, false, 12));
+        ULTRA.put(ALL.get("sigmoid").getFirst(), of(Quick.class, "sigmoid", 2, false, 12));
+        ULTRA.put(ALL.get("atan2").getFirst(), of(Quick.class, "atan2", 2, false, 15));
+        ULTRA.put(POW, of(Quick.class, "pow", 2, false, 18));
+    }
+
+    /** What to call instead, or the same. */
+    static Native quicker(Native target, Mode mode) {
+        return mode == Mode.NORMAL ? target : (mode == Mode.FAST ? FAST : ULTRA).getOrDefault(target, target);
+    }
+
+    private static final Map<String, List<Native>> SLOPES = new Object2ObjectOpenHashMap<>();
+
+    static {
+        for(String name : List.of("noise", "fbm", "ridged", "billow")) for(int axes = 2; axes <= (name.equals("noise") || name.equals("fbm") ? 3 : 2); axes++) {
+            List<Native> sides = new ObjectArrayList<>();
+            for(String axis : axes == 2 ? List.of("X", "Z") : List.of("X", "Y", "Z")) {
+                sides.add(of(Lib.class, name + axis, axes + (name.equals("noise") ? 0 : 1), true, name.equals("noise") ? 30 * axes : 100 * axes));
+            }
+            SLOPES.put(name + axes, sides);
+        }
+    }
+
+    /** How much a noise changes along each of its axes. */
+    static List<Native> slopes(String name, int axes) {
+        return SLOPES.get(name + axes);
+    }
+
     private Functions() {
     }
 
@@ -57,7 +97,7 @@ public final class Functions {
     }
 
     private static void add(String name, Native function) {
-        ALL.computeIfAbsent(name, n -> new ArrayList<>()).add(function);
+        ALL.computeIfAbsent(name, n -> new ObjectArrayList<>()).add(function);
     }
 
     private static void seeded(String name, int arguments, int cost) {

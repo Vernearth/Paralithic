@@ -67,4 +67,33 @@ class CompatibilityTest {
             }
         }
     }
+    
+    @Test
+    void sameClassForTheSame() throws Exception {
+        for(int i = 0; i < 1000; i++) {
+            String text = new Fuzz(i + 3_000_000).modern(1 + i % 4);
+            CompiledExpression one = Fuzz.compile(text, "y"), two = Fuzz.compile(text, "y"), other = Fuzz.compile("x * " + (i + 3), "y");
+            assertTrue(one != two && one.getClass() == two.getClass(), text);
+            assertTrue(one.getClass() != other.getClass() && one.variables().equals(two.variables()), text);
+            for(double[] place : places()) assertTrue(Fuzz.same(two.interpret(null, place), two.evaluate(Fuzz.seed(i % 2), place)), text);
+        }
+        assertTrue(Fuzz.compile("x + 1", "y").getClass() != Fuzz.compile("x + 2", "y").getClass());
+        assertTrue(Fuzz.compile("x + 1", "y").getClass() != Fuzz.compile("x + 1", null).getClass());
+        assertTrue(Fuzz.compile("0.0 * 1 + x / 0.1", "y").getClass() != Fuzz.compile("x / 0.2", "y").getClass());
+    }
+    
+    /** What a pack may write is calculated as what it means: the same class shows that nothing is left of it. */
+    @Test
+    void badExpressions() throws Exception {
+        for(String[] pair : new String[][]{ { "0 % x", "0" }, { "0 / x", "0" }, { "x + (-y)", "x - y" }, { "x - (-y)", "x + y" }, { "-x + y", "y - x" }, { "x * -1", "-x" },
+            { "-x * -y", "x * y" }, { "max(x, x)", "x" }, { "min(max(x, x), x)", "x" }, { "max(max(x, 1), 2)", "max(x, 2)" }, { "min(3, min(x, 2))", "min(x, 2)" },
+            { "min(max(min(max(x, 0), 1), 0), 1)", "min(max(x, 0), 1)" }, { "max(abs(x), 0)", "abs(x)" }, { "abs(abs(x))", "abs(x)" }, { "abs(-x)", "abs(x)" }, { "abs(x * x)", "x * x" },
+            { "floor(floor(x))", "floor(x)" }, { "ceil(floor(x))", "floor(x)" }, { "x < x", "0" }, { "if(x > 0, 1, if(x > 0, y, z))", "if(x > 0, 1, z)" },
+            { "if(!(x > 0), y, z)", "if(x > 0, z, y)" }, { "x * 2", "2 * x" }, { "x + y", "y + x" }, { "max(y, x)", "max(x, y)" }, { "(z + y) * f(x, z)", "f(x, z) * (y + z)" } }) {
+            assertTrue(Fuzz.compile(pair[0], "y").getClass() == Fuzz.compile(pair[1], "y").getClass(), pair[0] + " is not " + pair[1]);
+        }
+        for(String[] pair : new String[][]{ { "x - y", "y - x" }, { "f(x, z)", "f(z, x)" }, { "max(x, 1)", "min(x, 1)" }, { "x / y", "y / x" }, { "max(x, 0)", "max(x, 1)" } }) {
+            assertTrue(Fuzz.compile(pair[0], "y").getClass() != Fuzz.compile(pair[1], "y").getClass(), pair[0] + " is not " + pair[1]);
+        }
+    }
 }

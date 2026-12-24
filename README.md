@@ -34,6 +34,14 @@ Below, one of the [ready landscapes](https://github.com/Vernearth/Terra/blob/mai
 
 The tests run the examples of both pages.
 
+What else the language and the compiler have, all in [docs/language.md](docs/language.md):
+
+- **Modes.** `new Parser().mode(Mode.FAST)` or `ULTRA` gives up the last digits for speed; `ultra { ... }` does it for a part of an expression.
+- **Values to try.** `param height = 40 in 10..80;` is a constant that the program can change, with `Params`.
+- **Names in a profiler.** The generated classes and methods are called as the text: `map_height_<hash>`, `gullies_3`. `new Parser().name("terrain")` names the others.
+- **Reports.** `expression.report()` says which lines cost the most and what would be faster, `expression.warnings()` what is probably a mistake.
+- **Sharing.** Expressions that calculate the same have one class.
+
 ## Performance
 
 Nanoseconds for each block of a chunk, with `./gradlew bench benchLegacy`. A noise here is two sines.

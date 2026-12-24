@@ -16,6 +16,10 @@ import com.dfsek.paralithic.eval.tokenizer.ParseException;
 import com.dfsek.paralithic.functions.Function;
 import com.dfsek.paralithic.lang.*;
 
+import it.unimi.dsi.fastutil.objects.Object2DoubleOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectRBTreeMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.io.IOException;
 import java.io.Reader;
 import java.util.*;
@@ -32,14 +36,16 @@ import java.util.*;
  * Everything Paralithic 0.8.1 accepts gives the same result here. The language is in README.md.
  */
 public class Parser {
-    private final Map<String, Function> functions = new TreeMap<>();
+    private final Map<String, Function> functions = new Object2ObjectRBTreeMap<>();
     private final ParseOptions options;
-    private final List<ParseError> errors = new ArrayList<>();
+    private final List<ParseError> errors = new ObjectArrayList<>();
     private Includes includes = path -> {
         throw new IOException("There is nowhere to read files from here");
     };
-    private String inner = null;
+    private String inner = null, name = null;
     private Words words = Words.NONE;
+    private Mode mode = Mode.NORMAL;
+    private Params params = null;
     
     public Parser() {
         this(new ParseOptions());
@@ -69,6 +75,24 @@ public class Parser {
      */
     public Parser inner(String name) {
         this.inner = name;
+        return this;
+    }
+    
+    /** What the classes of its expressions are called from now on, to find them in a profiler. The parts of a file have names already. */
+    public Parser name(String name) {
+        this.name = name;
+        return this;
+    }
+    
+    /** What it may give up to be faster. What {@link #define} makes takes the mode of the expression that calls it. */
+    public Parser mode(Mode mode) {
+        this.mode = java.util.Objects.requireNonNull(mode);
+        return this;
+    }
+    
+    /** Lets who has it change the values of {@code param}. Without it they are constants, which is faster. */
+    public Parser params(Params params) {
+        this.params = params;
         return this;
     }
     
@@ -103,7 +127,7 @@ public class Parser {
     public CompiledExpression compile(String input, Scope scope) throws ParseException {
         errors.clear();
         List<String> arguments = scope.invocationVariables();
-        CompiledExpression expression = Language.compile(input, arguments, constants(scope), new HashMap<>(functions), words, includes::read,
+        CompiledExpression expression = Language.compile(name, input, arguments, constants(scope), new Object2ObjectOpenHashMap<>(functions), words, mode, params, includes::read,
             inner == null ? -1 : arguments.indexOf(inner), errors);
         if(expression == null) throw ParseException.create(List.copyOf(errors));
         return expression;
@@ -120,19 +144,19 @@ public class Parser {
     /** @param kind what its value has to be, as {@link Words#things} calls it, or null for a number */
     public CompiledExpression compile(WorldFile.Part part, Scope scope, String kind) throws ParseException {
         errors.clear();
-        return known(Language.compile(part, scope.invocationVariables(), constants(scope), new HashMap<>(functions), words, includes::read, kind, errors));
+        return known(Language.compile(part, scope.invocationVariables(), constants(scope), new Object2ObjectOpenHashMap<>(functions), words, mode, params, includes::read, kind, errors));
     }
 
     /** A section where every name is an order. */
     public Placements places(WorldFile.Part part, Scope scope, String kind) throws ParseException {
         errors.clear();
-        return known(Language.places(part, scope.invocationVariables(), constants(scope), new HashMap<>(functions), words, includes::read, kind, errors));
+        return known(Language.places(part, scope.invocationVariables(), constants(scope), new Object2ObjectOpenHashMap<>(functions), words, mode, params, includes::read, kind, errors));
     }
 
     /** Its variables are x and z, whatever the scope has. */
     public RegionProgram region(WorldFile.Region region, Scope scope) throws ParseException {
         errors.clear();
-        return known(Language.region(region, constants(scope), new HashMap<>(functions), words, includes::read, errors));
+        return known(Language.region(region, constants(scope), new Object2ObjectOpenHashMap<>(functions), words, mode, params, includes::read, errors));
     }
 
     private <T> T known(T made) throws ParseException {
@@ -151,7 +175,7 @@ public class Parser {
     /** @param scope the constants it can use besides its parameters */
     public Definition define(String input, List<String> parameters, Scope scope) throws ParseException {
         errors.clear();
-        Definition definition = Language.define(input, parameters, constants(scope), new HashMap<>(functions), words, includes::read, errors);
+        Definition definition = Language.define(input, parameters, constants(scope), new Object2ObjectOpenHashMap<>(functions), words, includes::read, errors);
         if(definition == null) throw ParseException.create(List.copyOf(errors));
         return definition;
     }
@@ -167,7 +191,7 @@ public class Parser {
     /** Calculates it once, without making a class of it. */
     public double eval(String expression, Scope scope, double... args) throws ParseException {
         errors.clear();
-        Double value = Language.evaluate(expression, scope.invocationVariables(), constants(scope), new HashMap<>(functions), words, includes::read, args, errors);
+        Double value = Language.evaluate(expression, scope.invocationVariables(), constants(scope), new Object2ObjectOpenHashMap<>(functions), words, mode, params, includes::read, args, errors);
         if(value == null) throw ParseException.create(List.copyOf(errors));
         return value;
     }
@@ -182,7 +206,7 @@ public class Parser {
     }
     
     private static Map<String, Double> constants(Scope scope) {
-        Map<String, Double> constants = new HashMap<>();
+        Map<String, Double> constants = new Object2DoubleOpenHashMap<>();
         for(String name : scope.getNames()) constants.put(name, scope.find(name).getValue());
         return constants;
     }

@@ -290,6 +290,57 @@ class LanguageTest {
         assertEquals(0, Fuzz.compile("x - 2^2", null).warnings().size());
     }
     
+    /** Two storeys of include "caves": nearly all of their room is one place, that a player can walk through, and it leads to the sky. */
+    @Test
+    void caves() throws Exception {
+        String at = "include \"caves\"\n";
+        int side = 600, step = 2;
+        String[] floors = { "caveFloor(vec3(x, 0, z), 30, -20, 220)", "caveFloor(vec3(x, 0, z), -20, -20, 220)", "caveMouthFloor(vec3(x, 0, z), 30, 220, 80)" };
+        String[] roofs = { "caveRoof(vec3(x, 0, z), 30, 220, 10, 9)", "caveRoof(vec3(x, 0, z), -20, 220, 14, 12)", "caveMouthRoof(vec3(x, 0, z), 220)" };
+        double[][] low = new double[3][side * side], high = new double[3][side * side];
+        for(int s = 0; s < 3; s++) {
+            CompiledExpression floor = Fuzz.compile(at + floors[s], "x"), roof = Fuzz.compile(at + roofs[s], "x");
+            for(int i = 0; i < side * side; i++) {
+                double x = (i / side) * step, z = (i % side) * step;
+                low[s][i] = floor.evaluate(Fuzz.seed(5), x, 0, z);
+                high[s][i] = roof.evaluate(Fuzz.seed(5), x, 0, z);
+                assertTrue(Double.isFinite(low[s][i]) && Double.isFinite(high[s][i]));
+            }
+        }
+        int[] net = new int[3 * side * side];
+        int all = 0, biggest = 0, nets = 0;
+        boolean sky = false;
+        for(int s = 0; s < 3; s++) for(int i = 0; i < side * side; i++) if(high[s][i] - low[s][i] > 2) all++;
+        java.util.ArrayDeque<Integer> next = new java.util.ArrayDeque<>();
+        for(int first = 0; first < net.length; first++) {
+            if(net[first] != 0 || !(high[first / (side * side)][first % (side * side)] - low[first / (side * side)][first % (side * side)] > 2)) continue;
+            int size = 0;
+            boolean out = false;
+            net[first] = ++nets;
+            next.add(first);
+            while(!next.isEmpty()) {
+                int here = next.poll(), s = here / (side * side), i = here % (side * side);
+                size++;
+                if(s == 2 && low[s][i] > 78) out = true;
+                for(int t = 0; t < 3; t++) for(int d = 0; d < 5; d++) {
+                    int x = i / side + (d == 1 ? 1 : d == 2 ? -1 : 0), z = i % side + (d == 3 ? 1 : d == 4 ? -1 : 0);
+                    if(x < 0 || z < 0 || x >= side || z >= side) continue;
+                    int j = x * side + z, there = t * side * side + j;
+                    if(net[there] != 0 || !(high[t][j] - low[t][j] > 2) || Math.abs(low[t][j] - low[s][i]) > step + 0.6) continue;
+                    if(Math.min(high[t][j], high[s][i]) - Math.max(low[t][j], low[s][i]) < 2) continue;
+                    net[there] = nets;
+                    next.add(there);
+                }
+            }
+            if(size > biggest) {
+                biggest = size;
+                sky = out;
+            }
+        }
+        assertTrue(biggest > all * 0.97, "one network has " + 100.0 * biggest / all + "% of the room");
+        assertTrue(sky, "no way out");
+    }
+    
     /** Every landscape has ground below, air above, and something that is not flat between them. */
     @Test
     void recipes() throws Exception {

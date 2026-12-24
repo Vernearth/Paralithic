@@ -3,7 +3,7 @@ package com.dfsek.paralithic.lang;
 import com.dfsek.paralithic.eval.tokenizer.ParseError;
 import com.dfsek.paralithic.eval.tokenizer.ParseException;
 
-import java.util.ArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.List;
 
 
@@ -47,6 +47,12 @@ public final class WorldFile {
 
         public int line() {
             return raw.pos().line();
+        }
+
+        /** What its class is called: map_height, ground_caves, region_soft. */
+        String label() {
+            String kind = getClass().getSimpleName().toLowerCase(java.util.Locale.ROOT);
+            return this instanceof Section section ? section.argument() == null ? name : name + "_" + section.argument() : kind + "_" + name;
         }
 
         Raw raw() {
@@ -201,7 +207,7 @@ public final class WorldFile {
 
     /** After compiling the parts: what is wrong in what they share and no part got to say, because none uses it. */
     public void check() throws ParseException {
-        List<ParseError> errors = new ArrayList<>();
+        List<ParseError> errors = new ObjectArrayList<>();
         for(Shared one : shared) if(!one.worked && one.failure != null) errors.add(one.failure);
         if(!errors.isEmpty()) throw ParseException.create(errors);
     }

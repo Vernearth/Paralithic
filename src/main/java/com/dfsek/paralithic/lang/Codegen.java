@@ -9,6 +9,14 @@ import com.dfsek.paralithic.lang.Graph.Op;
 import com.dfsek.paralithic.util.DynamicClassLoader;
 import org.objectweb.asm.*;
 
+import it.unimi.dsi.fastutil.objects.Object2BooleanOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import java.util.*;
 
 import static org.objectweb.asm.Opcodes.*;
@@ -62,41 +70,94 @@ final class Codegen {
 
     private final Node root;
     private final int arguments, inner;
+    /** A bit for each argument that does not say which column it is. */
+    private final long changing;
     private final int partSize;
 
-    private final List<Node> order = new ArrayList<>();
-    private final Map<Node, Region> regions = new HashMap<>();
-    private final Map<Node, Region[]> arms = new HashMap<>();
-    private final Map<Node, Region> own = new HashMap<>();
-    private final Map<Node, Integer> uses = new HashMap<>();
-    private final Map<Node, Integer> columns = new LinkedHashMap<>();
-    private final Set<Node> parts = new HashSet<>();
+    private final List<Node> order = new ObjectArrayList<>();
+    private final Map<Node, Region> regions = new Object2ObjectOpenHashMap<>();
+    private final Map<Node, Region[]> arms = new Object2ObjectOpenHashMap<>();
+    private final Map<Node, Region> own = new Object2ObjectOpenHashMap<>();
+    private final Map<Node, Integer> uses = new Object2IntOpenHashMap<>();
+    private final Map<Node, Integer> columns = new Object2IntLinkedOpenHashMap<>();
+    private final Set<Node> parts = new ObjectOpenHashSet<>();
 
-    private final List<Object> objects = new ArrayList<>();
-    private final Map<Object, Integer> objectIndex = new IdentityHashMap<>();
+    private final List<Object> objects = new ObjectArrayList<>();
+    private final Map<Object, Integer> objectIndex = new Reference2IntOpenHashMap<>();
     private final Deque<Runnable> waiting = new ArrayDeque<>();
     private ClassWriter writer;
     private String name;
+    private Labels labels;
     private int methods = 0, largest = 0;
 
     private Codegen(Node root, int arguments, int inner, int partSize) {
         this.root = root;
         this.arguments = arguments;
         this.inner = inner;
+        long bits = inner < 0 ? 0 : 1L << inner;
+        // Too many to compare them all: a column is where it is, and what comes after that can change inside of it, as the depth of a ground.
+        if(inner >= 0 && arguments > Column.MOST + 1) for(int i = inner + 2; i < arguments; i++) bits |= 1L << i;
+        this.changing = bits;
         this.partSize = partSize;
     }
 
     /** @param inner the argument that changes fastest, as y in a terrain, or -1: what does not depend on it is kept */
-    static CompiledExpression compile(Node root, int arguments, int inner) {
+    static CompiledExpression compile(Node root, int arguments, int inner, Labels labels) {
+        Codegen nodes = new Codegen(root, arguments, inner, Integer.MAX_VALUE);
+        nodes.sort();
+        Shared shared = new Shared(nodes.order, arguments, inner), known = shared.known();
+        if(known == null) {
+            CompiledExpression first = first(root, arguments, inner, shared, labels);
+            known = shared.keep(first.getClass());
+            if(known == shared) {
+                first.shared = shared;
+                return first;
+            }
+        }
+        return known.expression();
+    }
+
+    private static CompiledExpression first(Node root, int arguments, int inner, Shared shared, Labels labels) {
+        Store store = Store.now();
+        String name = HERE + labels.type() + "_" + Integer.toHexString(shared.hash());
+        if(store == null) {
+            Codegen made = make(root, arguments, inner, name, labels);
+            return load(name, made.bytes, made.objects.toArray());
+        }
+        String key = shared.key(store);
+        Store.Made known = store.read(key);
+        if(known != null) {
+            Object[] objects = new Object[known.objects().length];
+            for(int i = 0; i < objects.length; i++) {
+                int from = known.objects()[i];
+                objects[i] = from < 0 ? Column.each(-from) : shared.nodes().get(from).data;
+            }
+            return load(known.name(), known.bytes(), objects);
+        }
+        Codegen made = make(root, arguments, inner, name, labels);
+        int[] from = new int[made.objects.size()];
+        for(int i = 0; i < from.length; i++) {
+            Object object = made.objects.get(i);
+            if(object instanceof ThreadLocal<?>) {
+                from[i] = -made.columns.size();
+                continue;
+            }
+            while(shared.nodes().get(from[i]).data != object) from[i]++;
+        }
+        store.write(key, new Store.Made(name, made.bytes, from));
+        return load(name, made.bytes, made.objects.toArray());
+    }
+
+    private static Codegen make(Node root, int arguments, int inner, String name, Labels labels) {
         try {
-            return sized(root, arguments, inner);
+            return sized(root, arguments, inner, name, labels);
         } catch(StackOverflowError deep) {
             // A long chain of operations. Not worth the care everywhere for what a larger stack solves.
-            CompiledExpression[] out = new CompiledExpression[1];
+            Codegen[] out = new Codegen[1];
             Throwable[] error = new Throwable[1];
             Thread thread = new Thread(null, () -> {
                 try {
-                    out[0] = sized(root, arguments, inner);
+                    out[0] = sized(root, arguments, inner, name, labels);
                 } catch(Throwable e) {
                     error[0] = e;
                 }
@@ -112,43 +173,41 @@ final class Codegen {
         }
     }
 
-    private static CompiledExpression sized(Node root, int arguments, int inner) {
+    private byte[] bytes;
+
+    private static Codegen sized(Node root, int arguments, int inner, String name, Labels labels) {
         Codegen best = null;
-        byte[] bytes = null;
         for(int size : new int[]{ Integer.MAX_VALUE, 3000, 1200, 500, 200, 80 }) {
             Codegen codegen = new Codegen(root, arguments, inner, size);
-            byte[] made;
+            codegen.name = name;
+            codegen.labels = labels;
             try {
-                made = codegen.write();
+                codegen.bytes = codegen.write();
             } catch(MethodTooLargeException e) {
                 continue;
             }
-            if(best == null || codegen.largest < best.largest) {
-                best = codegen;
-                bytes = made;
-            }
+            if(best == null || codegen.largest < best.largest) best = codegen;
             if(codegen.largest <= MOST_BYTES) break;
         }
         if(best == null) throw new IllegalStateException("The expression is too large for a Java method");
-        return best.load(bytes);
+        return best;
     }
 
-    private CompiledExpression load(byte[] bytes) {
-        Object[] all = objects.toArray();
-        Bridge.leave(id, all);
+    private static CompiledExpression load(String name, byte[] bytes, Object[] objects) {
+        Bridge.leave(objects);
         try {
             // A loader for each class: it goes away when the expression does.
             return (CompiledExpression) new DynamicClassLoader().defineClass(name.replace('/', '.'), bytes).getDeclaredConstructor().newInstance();
         } catch(ReflectiveOperationException e) {
             throw new IllegalStateException("Could not start the class of the expression", e);
         } finally {
-            Bridge.take(id);
+            Bridge.take();
         }
     }
 
     // ------------------------------------------------------------------ where everything is calculated
 
-    private static Node[] needs(Node node) {
+    static Node[] needs(Node node) {
         if(node.op != Op.LOOP) return node.in;
         Loop loop = (Loop) node.data;
         Node[] all = Arrays.copyOf(node.in, node.in.length + loop.next.length + 1);
@@ -159,7 +218,7 @@ final class Codegen {
 
     /** Every node after what it needs. */
     private void sort() {
-        Set<Node> done = new HashSet<>();
+        Set<Node> done = new ObjectOpenHashSet<>();
         Deque<Node> nodes = new ArrayDeque<>();
         Deque<int[]> places = new ArrayDeque<>();
         nodes.push(root);
@@ -190,19 +249,19 @@ final class Codegen {
     }
 
     private boolean varies(Node node) {
-        return (node.args >> inner & 1) != 0 || !node.loops.isEmpty() || node.stateful;
+        return (node.args & changing) != 0 || !node.loops.isEmpty() || node.stateful;
     }
 
     /** What is worth keeping for a column: the largest calculations without y in it, and the ones they share. */
     private void columns() {
-        if(inner < 0 || arguments > Column.MOST + 1) return;
-        Map<Node, Boolean> wanted = new HashMap<>();
+        if(inner < 0 || arguments - Long.bitCount(changing) > Column.MOST) return;
+        Map<Node, Boolean> wanted = new Object2BooleanOpenHashMap<>();
         if(!varies(root)) wanted.put(root, true);
         for(Node node : order) {
             for(Node need : needs(node)) if(varies(node) && !varies(need)) wanted.put(need, true);
             if(uses.get(node) > 1 && !varies(node)) wanted.put(node, true);
         }
-        List<Node> chosen = new ArrayList<>();
+        List<Node> chosen = new ObjectArrayList<>();
         for(Node node : order) if(wanted.containsKey(node) && !trivial(node) && node.cost >= COLUMN_COST) chosen.add(node);
         chosen.sort(Comparator.comparingInt(node -> -node.cost));
         for(Node node : chosen.subList(0, Math.min(64, chosen.size()))) columns.put(node, columns.size());
@@ -212,8 +271,8 @@ final class Codegen {
     private void parts() {
         if(partSize == Integer.MAX_VALUE) return;
         // The code of a node is where everything that uses it is: what it adds to is the last node all of them lead to.
-        Map<Node, Node> to = new HashMap<>();
-        Map<Node, Integer> depths = new HashMap<>();
+        Map<Node, Node> to = new Object2ObjectOpenHashMap<>();
+        Map<Node, Integer> depths = new Object2IntOpenHashMap<>();
         for(int i = order.size() - 1; i >= 0; i--) {
             Node node = order.get(i);
             Node owner = to.get(node);
@@ -227,13 +286,13 @@ final class Codegen {
                 to.put(need, b);
             }
         }
-        Map<Node, Integer> inside = new HashMap<>();
+        Map<Node, Integer> inside = new Object2IntOpenHashMap<>();
         for(Node node : order) {
             int size = switch(node.op) {
                 case CONST, ARG, VAR, LOOP_OUT -> 3;
                 case SELECT -> 14;
                 case LOOP -> 40;
-                case CALL, DYNAMIC, TABLE, LOWRES -> 12;
+                case CALL, DYNAMIC, TABLE, LOWRES, PATH -> 12;
                 case LT, LE, EQ, NE, GE, GT -> 9;
                 default -> 1;
             };
@@ -286,15 +345,11 @@ final class Codegen {
 
     // ------------------------------------------------------------------ the class
 
-    private long id;
-
     private byte[] write() {
         sort();
         columns();
         parts();
         regions();
-        id = Bridge.reserve();
-        name = HERE + "Expression_" + id;
         writer = new ClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS) {
             @Override
             protected String getCommonSuperClass(String a, String b) {
@@ -302,6 +357,8 @@ final class Codegen {
             }
         };
         writer.visit(V17, ACC_PUBLIC | ACC_FINAL, name, null, BASE, null);
+        // The lines are of the text, for a profiler to show them.
+        writer.visitSource(labels.type(), null);
         MethodVisitor constructor = writer.visitMethod(ACC_PUBLIC, "<init>", "()V", null, null);
         constructor.visitCode();
         constructor.visitVarInsn(ALOAD, 0);
@@ -346,8 +403,13 @@ final class Codegen {
             mv.visitVarInsn(ALOAD, 1);
             int given = 0;
             for(int i = 0; i < arguments; i++) {
-                if(i == inner) continue;
-                mv.visitVarInsn(DLOAD, 2 + i * 2);
+                if((changing >> i & 1) != 0) continue;
+                if(direct) mv.visitVarInsn(DLOAD, 2 + i * 2);
+                else {
+                    mv.visitVarInsn(ALOAD, 2);
+                    push(mv, i);
+                    mv.visitInsn(DALOAD);
+                }
                 given++;
             }
             for(; given < Column.MOST; given++) mv.visitInsn(DCONST_0);
@@ -375,8 +437,7 @@ final class Codegen {
         MethodVisitor start = writer.visitMethod(ACC_STATIC, "<clinit>", "()V", null, null);
         start.visitCode();
         if(!objects.isEmpty()) {
-            start.visitLdcInsn(id);
-            start.visitMethodInsn(INVOKESTATIC, HERE + "Bridge", "take", "(J)[Ljava/lang/Object;", false);
+            start.visitMethodInsn(INVOKESTATIC, HERE + "Bridge", "take", "()[Ljava/lang/Object;", false);
             start.visitVarInsn(ASTORE, 0);
             for(int i = 0; i < objects.size(); i++) {
                 String type = types.get(i);
@@ -395,7 +456,7 @@ final class Codegen {
         return writer.toByteArray();
     }
 
-    private final List<String> types = new ArrayList<>();
+    private final List<String> types = new ObjectArrayList<>();
 
     private static String descriptor(String type) {
         return type.startsWith("[") ? type : "L" + type + ";";
@@ -481,8 +542,8 @@ final class Codegen {
         private final Sized mv;
         private final int context, seed, column;
         private int next;
-        private final Map<Node, Integer> slots = new HashMap<>();
-        private final Map<Loop, Integer> loops = new HashMap<>();
+        private final Map<Node, Integer> slots = new Object2IntOpenHashMap<>();
+        private final Map<Loop, Integer> loops = new Object2IntOpenHashMap<>();
 
         private Body(Sized mv, int context, int seed, int column, int next) {
             this.mv = mv;
@@ -562,7 +623,7 @@ final class Codegen {
         }
 
         private Set<Node> outside(Region region, Node... roots) {
-            Set<Node> out = new LinkedHashSet<>(), seen = new HashSet<>();
+            Set<Node> out = new ObjectLinkedOpenHashSet<>(), seen = new ObjectOpenHashSet<>();
             Deque<Node> stack = new ArrayDeque<>(Arrays.asList(roots));
             while(!stack.isEmpty()) {
                 Node node = stack.pop();
@@ -605,7 +666,7 @@ final class Codegen {
         /** In a method of its own, with what it needs from here as arguments. */
         private void part(Node node) {
             Region region = own.get(node);
-            List<Node> given = new ArrayList<>();
+            List<Node> given = new ObjectArrayList<>();
             // The variables of a loop that is not running yet are of a loop inside of the part.
             for(Node need : outside(region, needs(node))) {
                 if(need.op != Op.VAR || slots.containsKey(need) || loops.containsKey((Loop) need.data)) given.add(need);
@@ -624,7 +685,7 @@ final class Codegen {
             mv.visitVarInsn(LLOAD, seed);
             mv.visitVarInsn(ALOAD, column);
             for(Node need : given) gen(need);
-            String method = "part" + methods++, descriptor = "(" + HEAD + "D".repeat(given.size()) + ")D";
+            String method = labels.method(node, methods++), descriptor = "(" + HEAD + "D".repeat(given.size()) + ")D";
             mv.visitMethodInsn(INVOKESTATIC, name, method, descriptor, false);
             waiting.add(() -> {
                 Sized to = new Sized(writer.visitMethod(ACC_PRIVATE | ACC_STATIC, method, descriptor, null, null));
@@ -640,7 +701,21 @@ final class Codegen {
             });
         }
 
+        private int line = -1;
+
+        /** From here on the code is of the line of this node. In an include it is of none: a class has only one file. */
+        private void line(Node node) {
+            if(node.place == null) return;
+            int now = node.place.file() == null && node.place.line() < 1 << 16 ? node.place.line() : 0;
+            if(now == line) return;
+            line = now;
+            Label here = new Label();
+            mv.visitLabel(here);
+            mv.visitLineNumber(now, here);
+        }
+
         private void raw(Node node) {
+            line(node);
             switch(node.op) {
                 case ADD, SUB, MUL, DIV, REM -> {
                     gen(node.in[0]);
@@ -719,6 +794,16 @@ final class Codegen {
                     gen(node.in[0]);
                     mv.visitMethodInsn(INVOKESTATIC, LIB, "table", "(I[DD)D", false);
                 }
+                case PATH -> {
+                    push(mv, node.index);
+                    object(mv, node.data, "[D");
+                    for(Node in : node.in) gen(in);
+                    mv.visitMethodInsn(INVOKESTATIC, HERE + "Route", "at", "(I[DDD)D", false);
+                }
+                case PARAM -> {
+                    object(mv, node.data, HERE + "Params$Param");
+                    mv.visitFieldInsn(GETFIELD, HERE + "Params$Param", "value", "D");
+                }
                 case LOWRES -> {
                     object(mv, node.data, LOWRES);
                     mv.visitVarInsn(ALOAD, context);
@@ -789,7 +874,7 @@ final class Codegen {
             int base = reserve(node.in.length * 2), count = reserve(1);
             for(int i = node.in.length - 1; i >= 0; i--) mv.visitVarInsn(DSTORE, base + i * 2);
             // What does not change in it. The variables of the loop itself are not ready before it, they are it.
-            List<Node> roots = new ArrayList<>(Arrays.asList(loop.next));
+            List<Node> roots = new ObjectArrayList<>(Arrays.asList(loop.next));
             roots.add(loop.condition);
             for(Node need : outside(body, roots.toArray(Node[]::new))) if(need.op != Op.VAR) ready(need);
             loops.put(loop, base);

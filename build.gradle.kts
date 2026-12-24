@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "io.github.vernearth"
-version = "1.2.0"
+version = "1.5.2"
 
 repositories {
     mavenCentral()
@@ -17,6 +17,9 @@ val legacy: Configuration by configurations.creating
 dependencies {
     compileOnlyApi("org.jetbrains:annotations:24.0.1")
     api("org.ow2.asm:asm:9.7")
+    // The server has it
+    compileOnlyApi("it.unimi.dsi:fastutil:8.5.18")
+    testImplementation("it.unimi.dsi:fastutil:8.5.18")
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.3")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     legacy("com.dfsek:paralithic:0.8.1")

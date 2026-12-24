@@ -1,0 +1,69 @@
+// Caves that all join, for any pack:  include "caves"  in an expression of natural.storeys or in a world file. p is the place: vec3(x, 0, z).
+// A storey is a net of ways: they follow the borders of cells, and a border always runs into the next ones, so no way is ever cut off.
+// Round stairs join one storey to the one under it, and mouths open it to the sky. Give the same level and size everywhere for one storey:
+//   natural:
+//     storeys:
+//       floors: [ 'include "caves"; caveFloor(vec3(x, 0, z), 30, -20, 220)', 'include "caves"; caveFloor(vec3(x, 0, z), -20, -20, 220)' ]
+//       roofs:  [ 'include "caves"; caveRoof(vec3(x, 0, z), 30, 220, 10, 9)', 'include "caves"; caveRoof(vec3(x, 0, z), -20, 220, 14, 12)' ]
+//     tunnels:
+//       floor: 'include "caves"; caveMouthFloor(vec3(x, 0, z), 30, 220, 80)'     # 80 is the height of the land: a map or a sampler
+//       roof:  'include "caves"; caveMouthRoof(vec3(x, 0, z), 220)'
+
+// The height of the ground of a storey before any stair.
+fn caveLevel(p, level) = level + noise(p.x / 230 + level, p.z / 230) * 5 + fbm(p.x / 9, p.z / 9, 2);
+
+// A round room: 1 in the middle, 0 at its wall.
+fn caveDome(away, half) = away < half ? sqrt(1 - sq(away / half)) : 0;
+
+// How far up a stair in the shape of a snail is: 0 at its foot in the middle, 1 at the top. around goes from 0 to 1, wide is a step's width.
+fn caveStair(far, around, wide, turns) = saturate((floor(far / wide - around) + around) / (turns - 0.5));
+
+// Blocks to the net of ways of a storey. size is how far apart they are.
+fn caveNet(p, level, size) = cellEdge((p.x + noise(p.x / 60 + 17, p.z / 60) * 15) / size + level * 0.37 + 13, (p.z + noise(p.x / 60, p.z / 60 + 29) * 15) / size, 0.8) * size;
+
+// The nearest stair to the storey below: x blocks to it, y blocks to the two ways that lead from it to the net, z 0 to 1 around it.
+fn caveLink(p, size) {
+    let each = size * 1.6;
+    let dx = p.x - floor((cellX(p.x / each + 113, p.z / each, 0.6) - 113) * each);
+    let dz = p.z - floor(cellZ(p.x / each + 113, p.z / each, 0.6) * each);
+    let far = hypot(dx, dz);
+    let bend = noise(p.x / 70 + 31, p.z / 70) * 34 * smoothstep(12, 60, far);
+    vec3(far, min(abs(dx + bend), abs(dz + bend)), atan2(dz, dx) / 6.283185 + 0.5)
+}
+
+// Blocks to the nearest mouth, and the same as the stair to it.
+fn caveMouthPlace(p, size) {
+    let each = size * 2.4;
+    let dx = p.x - floor((cellX(p.x / each + 57, p.z / each, 0.5) - 57) * each);
+    let dz = p.z - floor(cellZ(p.x / each + 57, p.z / each, 0.5) * each);
+    let far = hypot(dx, dz);
+    let bend = noise(p.x / 70 + 64, p.z / 70) * 34 * smoothstep(40, 90, far);
+    vec3(far, min(abs(dx + bend), abs(dz + bend)), atan2(dz, dx) / 6.283185 + 0.5)
+}
+fn caveMouth(p, size) = caveMouthPlace(p, size).x;
+
+// Blocks to anything a storey has to open: its ways, and those to the stairs and the mouths. Never more than what the net is.
+fn caveWays(p, level, size) = min(caveNet(p, level, size), min(caveLink(p, size).y, caveMouthPlace(p, size).y)) + fbm(p.x / 9, p.z / 9, 2);
+
+// The floor of a storey. below is the level of the one under it, or the same level when there is none.
+fn caveFloor(p, level, below, size) {
+    let link = caveLink(p, size);
+    let own = caveLevel(p, level);
+    below < level && link.x < 21 && caveMouth(p, size) > 60 ? lerp(caveLevel(p, below), own, caveStair(link.x, link.z, 5, 4)) : own
+}
+
+// The roof of a storey, or -1000 where it is closed. width is of the ways, tall their height.
+fn caveRoof(p, level, size, width, tall) {
+    let link = caveLink(p, size).x;
+    let open = max(caveDome(caveWays(p, level, size), width * 0.5 + 1.2) * tall, max(caveDome(link, 28), caveDome(caveMouth(p, size), 34)) * tall * 1.4);
+    open > 2 ? caveLevel(p, level) + open + 0.5 : -1000
+}
+
+// The roof of a mouth: open to the sky.
+fn caveMouthRoof(p, size) = caveMouth(p, size) < 40 ? 400 : -1000;
+
+// The floor of a mouth: a stair along the wall of a hole, from the storey to the land. ground is how high the land is.
+fn caveMouthFloor(p, level, size, ground) {
+    let mouth = caveMouthPlace(p, size);
+    mouth.x < 40 ? lerp(caveLevel(p, level), ground, caveStair(mouth.x, mouth.z, 8, 5)) : 9999
+}

@@ -7,8 +7,9 @@ import com.dfsek.paralithic.lang.Graph.Native;
 import com.dfsek.paralithic.lang.Graph.Node;
 import com.dfsek.paralithic.lang.Graph.Op;
 
-import java.util.ArrayList;
-import java.util.HashMap;
+import it.unimi.dsi.fastutil.objects.Object2DoubleOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -21,8 +22,8 @@ final class Interpreter {
     private static final class Turn {
         private final Loop loop;
         private double[] state;
-        private final Map<Node, Double> values = new HashMap<>();
-        private final Map<Node, double[]> loops = new HashMap<>();
+        private final Map<Node, Double> values = new Object2DoubleOpenHashMap<>();
+        private final Map<Node, double[]> loops = new Object2ObjectOpenHashMap<>();
         
         private Turn(Loop loop) {
             this.loop = loop;
@@ -30,7 +31,7 @@ final class Interpreter {
     }
     
     /** The loops that are running, the innermost last. */
-    private final List<Turn> turns = new ArrayList<>(List.of(new Turn(null)));
+    private final List<Turn> turns = new ObjectArrayList<>(List.of(new Turn(null)));
     
     Interpreter(Context context, double[] args) {
         this.context = context;
@@ -71,6 +72,8 @@ final class Interpreter {
             case CALL -> Graph.invoke((Native) node.data, Lib.key(context), all(in));
             case DYNAMIC -> ((DynamicFunction) node.data).eval(context, all(in));
             case TABLE -> Lib.table(node.index, (double[]) node.data, value(in[0]));
+            case PATH -> Route.at(node.index, (double[]) node.data, value(in[0]), value(in[1]));
+            case PARAM -> ((Params.Param) node.data).value;
             case LOWRES -> ((LowRes) node.data).sample(context, value(in[0]), value(in[1]), value(in[2]));
             case LOOP_OUT -> loop(in[0])[node.index];
             default -> throw new IllegalStateException(node.op.toString());

@@ -2,7 +2,7 @@ package com.dfsek.paralithic.lang;
 
 import com.dfsek.paralithic.eval.tokenizer.ParseError;
 
-import java.util.ArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.List;
 
 
@@ -19,7 +19,7 @@ final class Lexer {
 
     private final String text;
     private final List<ParseError> errors;
-    private final List<Token> tokens = new ArrayList<>();
+    private final List<Token> tokens = new ObjectArrayList<>();
     private int at = 0, line = 1, lineStart = 0;
 
     private Lexer(String text, List<ParseError> errors) {

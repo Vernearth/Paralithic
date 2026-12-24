@@ -8,6 +8,9 @@
 
 package com.dfsek.paralithic.eval.tokenizer;
 
+import it.unimi.dsi.fastutil.chars.CharOpenHashSet;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2CharOpenHashMap;
 import java.io.Reader;
 import java.util.*;
 
@@ -59,22 +62,22 @@ public class Tokenizer extends Lookahead<Token> {
     /*
      * These characters are used to identify the start of a SPECIAL_ID like "$test"
      */
-    private final Set<Character> specialIdStarters = new HashSet<>();
+    private final Set<Character> specialIdStarters = new CharOpenHashSet();
     /*
      * These characters are used to identify the end of a SPECIAL_ID like "test:"
      */
-    private final Set<Character> specialIdTerminators = new HashSet<>();
+    private final Set<Character> specialIdTerminators = new CharOpenHashSet();
     /*
      * Contains keywords which will cause IDs to be converted to KEYWORD if the name matches
      */
-    private final Map<String, String> keywords = new HashMap<>(Map.of(
+    private final Map<String, String> keywords = new Object2ObjectOpenHashMap<>(Map.of(
             "let", "let",
             "in", "in"));
     /*
      * Contains all characters which are used to delimit a string, and also a second character which is used to
      * escape characters within this string. '\0' means no escaping.
      */
-    private final Map<Character, Character> stringDelimiters = new IdentityHashMap<>();
+    private final Map<Character, Character> stringDelimiters = new Reference2CharOpenHashMap<>();
     /*
      * Contains the underlying input
      */

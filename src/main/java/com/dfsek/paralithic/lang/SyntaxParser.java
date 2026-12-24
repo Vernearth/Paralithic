@@ -1,10 +1,11 @@
 package com.dfsek.paralithic.lang;
 
+import com.dfsek.paralithic.eval.parser.Mode;
 import com.dfsek.paralithic.eval.tokenizer.ParseError;
 import com.dfsek.paralithic.lang.Lexer.Kind;
 import com.dfsek.paralithic.lang.Lexer.Token;
 
-import java.util.ArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.List;
 
 
@@ -26,6 +27,8 @@ final class SyntaxParser {
     private int at = 0;
     /** In a block where a value is an order, and not the result. */
     private boolean placing = false;
+    /** Before the { of an if or a loop: there a name and a { are not a block with a mode. */
+    private boolean heading = false;
 
     private SyntaxParser(List<Token> tokens, List<ParseError> errors, List<ParseError> warnings) {
         this.tokens = tokens;
@@ -52,8 +55,8 @@ final class SyntaxParser {
 
     static WorldFile world(String source, List<ParseError> errors, List<ParseError> warnings) {
         SyntaxParser parser = new SyntaxParser(Lexer.read(source, errors), errors, warnings);
-        List<WorldFile.Part> parts = new ArrayList<>();
-        List<WorldFile.Shared> shared = new ArrayList<>();
+        List<WorldFile.Part> parts = new ObjectArrayList<>();
+        List<WorldFile.Shared> shared = new ObjectArrayList<>();
         try {
             while(true) {
                 while(parser.accept(";")) {
@@ -71,8 +74,8 @@ final class SyntaxParser {
                 }
                 Token first = parser.now();
                 Ast.Statement statement = parser.statement();
-                if(!(statement instanceof Ast.Let let && !let.mutable()) && !(statement instanceof Ast.Fn) && !(statement instanceof Ast.Include)) {
-                    throw parser.fail(first.pos(), "Outside of the parts there can be map, region, rivers, sites, biome, ground, plants, let, fn and include, and this is " + first.shown());
+                if(!(statement instanceof Ast.Let let && !let.mutable()) && !(statement instanceof Ast.Param) && !(statement instanceof Ast.Fn) && !(statement instanceof Ast.Include)) {
+                    throw parser.fail(first.pos(), "Outside of the parts there can be map, region, rivers, sites, biome, ground, plants, let, param, fn and include, and this is " + first.shown());
                 }
                 shared.add(new WorldFile.Shared(statement));
             }
@@ -230,7 +233,7 @@ final class SyntaxParser {
 
     /** The steps of a region, up to its value or the end. */
     private List<Ast.Statement> steps() {
-        List<Ast.Statement> steps = new ArrayList<>();
+        List<Ast.Statement> steps = new ObjectArrayList<>();
         while(true) {
             while(accept(";")) {
             }
@@ -245,7 +248,7 @@ final class SyntaxParser {
                 steps.add(new Ast.Grid(pos, name, value));
             } else if(first.word("repeat") && blockFollows()) {
                 take();
-                Ast times = expression();
+                Ast times = heading();
                 expect("{", "after how many times to repeat");
                 List<Ast.Statement> body = steps();
                 expect("}", "at the end of the repeat. Inside there are only steps, as h = ...");
@@ -326,7 +329,7 @@ final class SyntaxParser {
 
     private Ast.Block block(String end, boolean maybeEmpty) {
         Pos pos = now().pos();
-        List<Ast.Statement> statements = new ArrayList<>();
+        List<Ast.Statement> statements = new ObjectArrayList<>();
         while(true) {
             while(accept(";")) {
             }
@@ -376,6 +379,21 @@ final class SyntaxParser {
                 semicolon("after the value of " + name);
                 return new Ast.Let(pos, name, value, first.text().equals("var"));
             }
+            case "param" -> {
+                if(second.kind() != Kind.NAME || !third.is("=")) return null;
+                take();
+                String name = place(take());
+                take();
+                Ast value = expression(), low = null, high = null;
+                if(now().word("in")) {
+                    take();
+                    low = expression();
+                    expect("..", "between the least and the most " + name + " can be");
+                    high = expression();
+                }
+                semicolon("after the value of " + name);
+                return new Ast.Param(pos, name, value, low, high);
+            }
             case "out" -> {
                 if(second.kind() != Kind.NAME || !third.is("=")) return null;
                 take();
@@ -390,7 +408,7 @@ final class SyntaxParser {
                 take();
                 String name = take().text();
                 take();
-                List<String> parameters = new ArrayList<>();
+                List<String> parameters = new ObjectArrayList<>();
                 while(!now().is(")")) {
                     if(!parameters.isEmpty()) expect(",", "between the parameters of " + name);
                     parameters.add(name("the name of a parameter"));
@@ -414,20 +432,20 @@ final class SyntaxParser {
                 take();
                 String name = take().text();
                 take();
-                Ast from = expression();
+                Ast from = heading();
                 expect("..", "in for " + name + " in a..b");
-                Ast to = expression();
+                Ast to = heading();
                 Ast step = null;
                 if(now().word("step")) {
                     take();
-                    step = expression();
+                    step = heading();
                 }
                 return new Ast.For(pos, name, from, to, step, braces("after the range of the for", true));
             }
             case "while" -> {
                 if(!blockFollows()) return null;
                 take();
-                Ast condition = expression();
+                Ast condition = heading();
                 return new Ast.While(pos, condition, braces("after the condition of the while", true));
             }
             case "if" -> {
@@ -519,7 +537,7 @@ final class SyntaxParser {
 
     private Ast.IfStatement ifStatement() {
         Pos pos = take().pos();
-        Ast condition = expression();
+        Ast condition = heading();
         Ast.Block then = braces("after the condition of the if", true);
         Ast.Block otherwise = null;
         if(now().word("else")) {
@@ -534,7 +552,7 @@ final class SyntaxParser {
 
     private Ast ifValue() {
         Pos pos = take().pos();
-        Ast condition = expression();
+        Ast condition = heading();
         Ast.Block then = braces("after the condition of the if", false);
         if(!now().word("else")) throw fail(now(), "This if gives a value, so it needs an else");
         take();
@@ -542,6 +560,13 @@ final class SyntaxParser {
     }
 
     // ------------------------------------------------------------------ expressions
+
+    private Ast heading() {
+        heading = true;
+        Ast value = expression();
+        heading = false;
+        return value;
+    }
 
     private Ast expression() {
         if(!placing) return choice();
@@ -622,6 +647,14 @@ final class SyntaxParser {
     }
 
     private Ast atom() {
+        boolean before = heading;
+        heading = false;
+        Ast value = atom(before);
+        heading = before;
+        return value;
+    }
+
+    private Ast atom(boolean heading) {
         Token token = now();
         if(token.is("(")) {
             take();
@@ -645,9 +678,12 @@ final class SyntaxParser {
             if(token.text().equals("let") && ahead(1).kind() == Kind.NAME && ahead(2).is(":=")) return letIn();
             if(token.text().equals("if") && isIfBlock()) return ifValue();
             take();
+            if(!heading && now().is("{")) for(Mode mode : Mode.values()) {
+                if(token.text().equals(mode.name().toLowerCase(java.util.Locale.ROOT))) return new Ast.InMode(token.pos(), mode, braces("", false));
+            }
             if(!now().is("(")) return new Ast.Name(token.pos(), token.text());
             take();
-            List<Ast> args = new ArrayList<>();
+            List<Ast> args = new ObjectArrayList<>();
             while(!now().is(")")) {
                 if(!args.isEmpty()) expect(",", "or ')' in the call of " + token.text());
                 args.add(expression());
@@ -686,7 +722,7 @@ final class SyntaxParser {
     /** The form it had before: let a := 1, b := a + 1 in a * b. Each name sees the ones before it. */
     private Ast letIn() {
         Pos pos = take().pos();
-        List<Ast.Statement> statements = new ArrayList<>();
+        List<Ast.Statement> statements = new ObjectArrayList<>();
         while(true) {
             Pos start = now().pos();
             String name = name("a name");
@@ -705,7 +741,7 @@ final class SyntaxParser {
 
     private Ast items() {
         Pos pos = take().pos();
-        List<Ast> keys = new ArrayList<>(), values = new ArrayList<>();
+        List<Ast> keys = new ObjectArrayList<>(), values = new ObjectArrayList<>();
         while(!now().is("]")) {
             if(!values.isEmpty()) {
                 expect(",", "or ']' in the list");

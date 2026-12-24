@@ -18,6 +18,7 @@ public final class Column {
     // Fields and not an array: this runs for every block, and is most of what a simple terrain costs.
     private double a, b, c;
     private long key;
+    private int changes;
     
     private Column(int values) {
         this.values = new double[values];
@@ -35,12 +36,13 @@ public final class Column {
             return column;
         }
         long key = keyed.key();
-        if(column.a != a || column.b != b || column.c != c || column.key != key) {
+        if(column.a != a || column.b != b || column.c != c || column.key != key || column.changes != Params.changes) {
             column.mask = 0;
             column.a = a;
             column.b = b;
             column.c = c;
             column.key = key;
+            column.changes = Params.changes;
         }
         return column;
     }

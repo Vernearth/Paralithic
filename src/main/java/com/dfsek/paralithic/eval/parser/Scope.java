@@ -8,6 +8,9 @@
 
 package com.dfsek.paralithic.eval.parser;
 
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectRBTreeSet;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -25,8 +28,8 @@ public class Scope {
     private static Scope root;
     private Scope parent;
     private final Map<String, NamedConstant> namedConstants = new ConcurrentHashMap<>();
-    private final List<String> invocationVars = new ArrayList<>();
-    private final Map<String, Integer> localVars = new HashMap<>();
+    private final List<String> invocationVars = new ObjectArrayList<>();
+    private final Map<String, Integer> localVars = new Object2IntOpenHashMap<>();
 
     // Refactoring notes for future - Concept of a global 'root' scope could be removed, and instead
     // only let new root scopes be publicly instantiated.
@@ -179,7 +182,7 @@ public class Scope {
     /** Every one that can be seen from here, in the order of the arguments. */
     public List<String> invocationVariables() {
         // An index is looked for here first and then in the parent, so with names in both they share the first places.
-        List<String> all = parent == null ? new ArrayList<>() : new ArrayList<>(parent.invocationVariables());
+        List<String> all = parent == null ? new ObjectArrayList<>() : new ObjectArrayList<>(parent.invocationVariables());
         for(int i = 0; i < invocationVars.size(); i++) {
             if(i < all.size()) all.set(i, invocationVars.get(i));
             else all.add(invocationVars.get(i));
@@ -251,7 +254,7 @@ public class Scope {
         if(parent == null) {
             return getLocalNames();
         }
-        Set<String> result = new TreeSet<>();
+        Set<String> result = new ObjectRBTreeSet<>();
         result.addAll(parent.getNames());
         result.addAll(getLocalNames());
         return result;
@@ -275,7 +278,7 @@ public class Scope {
         if(parent == null) {
             return getLocalConstants();
         }
-        List<NamedConstant> result = new ArrayList<>();
+        List<NamedConstant> result = new ObjectArrayList<>();
         result.addAll(parent.getConstants());
         result.addAll(getLocalConstants());
         return result;

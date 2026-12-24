@@ -139,3 +139,28 @@ fn ridge(n) = 1 - abs(n)
 fn band(v, low, high, soft) = smoothstep(low - soft, low, v) * (1 - smoothstep(high, high + soft, v))
 // Distance to a wall that winds through the noise n, as a tunnel or a river: thinner is a smaller width.
 fn vein(n, width) = 1 - saturate(abs(n) / width)
+
+// ---- patterns of the ground, from 0 to 1. One of them is about 1 wide: divide x and z by the size in blocks.
+
+// Rows of sand: a long side up against the wind, a short one down. The wind goes to where the degrees point.
+fn dunes(x, z, degrees) {
+    let p = rotate(vec2(x, z), -degrees);
+    let t = fract(p.x + noise(p.x * 0.35 + 7.3, p.z * 0.45) * 0.7);
+    smoothstep(0, 0.72, t) * (1 - smoothstep(0.72, 1, t)) * (0.7 + 0.3 * noise(p.x * 0.6, p.z * 0.3 + 3.7))
+}
+// Dry mud: 1 in the crack, 0 on the plate. The width is a part of a plate, as 0.08.
+fn cracks(x, z, width) {
+    let wx = x + noise(x * 2.1, z * 2.1) * 0.12;
+    let wz = z + noise(x * 2.1 + 9.4, z * 2.1) * 0.12;
+    1 - smoothstep(0, width, cellEdge(wx, wz, 0.9))
+}
+// Columns of basalt, each flat on top and about as tall as the ones next to it.
+fn basalt(x, z) = saturate(0.5 + noise(cellX(x, z, 0.5) / 5, cellZ(x, z, 0.5) / 5) * 0.6 + (cellValue(x, z, 0.5) - 0.5) * 0.35)
+// Round holes with a rim: -1 at the bottom, 0 on the ground, up to 0.3 on the rim. The amount is how many squares have one, from 0 to 1.
+fn craters(x, z, amount) {
+    let radius = 0.12 + 0.09 * hash(cellValue(x, z, 0.4));
+    let d = cellDistance(x, z, 0.4) / radius;
+    let inside = d * d * 1.3 - 1;
+    let rim = 0.3 * (1 - smoothstep(1, 1.4, d));
+    cellValue(x, z, 0.4) < amount ? (d < 1 ? inside : rim) : 0
+}

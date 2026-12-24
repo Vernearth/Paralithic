@@ -280,6 +280,24 @@ class WorldFileTest {
         contains(assertThrows(ParseException.class, wrong::check).getMessage(), "oops");
     }
 
+    /** What is kept for a column has to be right when depth, biome or y change, and when the column itself does. */
+    @Test
+    void groundKeepsItsColumn() throws ParseException {
+        CompiledExpression ground = parser().compile(file("""
+            ground {
+              let wide = sin(x / 7) * cos(z / 9) + sqrt(abs(x * z)) + exp(sin(x + z))
+              let deep = wide * 3 + sin(y / 5) + sqrt(abs(wide)) * depth
+              depth < 2 && wide > 4 ? floor(deep) : biome == SNOW ? floor(wide * 10) : floor(deep * wide)
+            }
+            """).parts().get(0), scope("x", "y", "z", "depth", "biome"), null);
+        com.dfsek.paralithic.functions.dynamic.KeyedContext keyed = () -> 4;
+        var random = new java.util.Random(3);
+        for(int i = 0; i < 4000; i++) {
+            double x = random.nextInt(3), z = random.nextInt(3), y = random.nextInt(60), depth = random.nextInt(5), biome = random.nextInt(4);
+            assertEquals(ground.evaluate(CONTEXT, x, y, z, depth, biome), ground.evaluate(keyed, x, y, z, depth, biome));
+        }
+    }
+
     private static List<Integer> placed(String text, double x, double z) throws ParseException {
         return parser().places(file("plants {\n" + text + "\n}").parts().get(0), scope("x", "z", "biome"), "plant").at(CONTEXT, x, z, 1);
     }
@@ -380,5 +398,20 @@ class WorldFileTest {
             { "region a 64 { grid h = x; at(h, x + 1, z) }", "h[1, 0]" }, { "region a 64 { let q = x; q }", "grid q" },
             { "region a 64 { grid h = x; h[0.5, 0] }", "whole" }, { "region a 64 { OCEAN }", "number" } })
             contains(assertThrows(ParseException.class, () -> region(pair[0]), pair[0]).getMessage(), pair[1]);
+    }
+
+    @Test
+    void namesForTheProfiler() throws ParseException {
+        CompiledExpression map = first("map profiled = noise(x / 71, z / 71) * 3 + 1");
+        assertTrue(map.getClass().getSimpleName().startsWith("map_profiled_"), map.getClass().getName());
+        StringBuilder text = new StringBuilder();
+        for(int i = 0; i < 400; i++) text.append("let step").append(i).append(" = noise(x / ").append(i + 11).append(", z) * sin(x + ").append(i).append(");\n");
+        text.append("step0");
+        for(int i = 1; i < 400; i++) text.append(" + step").append(i);
+        Scope scope = scope("x", "z");
+        CompiledExpression large = parser().name("big one: 1").compile(text.toString(), scope);
+        assertTrue(large.getClass().getSimpleName().startsWith("big_one__1_"), large.getClass().getName());
+        assertTrue(java.util.Arrays.stream(large.getClass().getDeclaredMethods()).anyMatch(m -> m.getName().matches("(step|line)\\d+_\\d+")),
+            java.util.Arrays.toString(large.getClass().getDeclaredMethods()));
     }
 }
